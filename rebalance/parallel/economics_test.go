@@ -108,7 +108,8 @@ func TestSplitEconomics(t *testing.T) {
 		"our fee on the drained one", e.why(0.8))
 
 	// none readable: unknown, nothing paid on a guess (review 12-06: our fee
-	// stood in, far above what the channel earned), and read again next time
+	// stood in, far above what the channel earned); read once per run like
+	// any other
 	reads := 0
 	a = quoteRun(n, target, "", cheap)
 	a.maxPPM, a.feeRatio = 1000, 0.8
@@ -123,9 +124,11 @@ func TestSplitEconomics(t *testing.T) {
 	_, why := a.notWorth(cheap)
 	assert.Contains(t, why, "could not be read", "the candidate says why it is left")
 	a.splitEconomics(cheap)
-	assert.Equal(t, 3, reads, "not kept: read again each time")
+	assert.Equal(t, 1, reads, "kept for the run: one failing read, not one per candidate")
+	a = quoteRun(n, target, "", cheap)
+	a.maxPPM, a.feeRatio = 1000, 0.8
 	a.forwards = (&forwardsOf{ppm: map[string]uint64{"9x1x1": 500}, sats: map[string]uint64{"9x1x1": 5000000}}).read
-	assert.Equal(t, "earned", a.splitEconomics(cheap).earn.basis, "readable again: earned")
+	assert.Equal(t, "earned", a.splitEconomics(cheap).earn.basis, "the next run reads them again: earned")
 
 	// circular-push out of 1x1x1 (we charge 50 ppm) into 8x1x1, whose
 	// forwards earned 300 ppm

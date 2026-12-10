@@ -110,18 +110,19 @@ func (r *AbstractRebalance) readForwards() func(scid string, since time.Time) (u
 // keepEarning keeps, for the run, what the channel scid with peer earns
 // from what reading its forwards gave.
 func (r *AbstractRebalance) keepEarning(scid, peer string, ppm, volume uint64, err error) earning {
-	if err != nil {
-		// unknown: nothing is paid on a guess (it was our current fee, which
-		// may be far above what the channel earns); not kept, so the next
-		// split reads again
-		r.Node.Logln(glightning.Unusual, "unable to read the forwards of ", scid, ": ", err)
-		return earning{basis: "unknown"}
-	}
 	e := earning{basis: "current fee"}
-	if volume >= node.EARN_MIN_VOLUME_MSAT {
+	switch {
+	case err != nil:
+		// unknown: nothing is paid on a guess (it was our current fee, which
+		// may be far above what the channel earns). Kept like any other: a
+		// pull's every candidate would read the target's again, each failing
+		// read on the run's goroutine, all to be skipped. A slow-mode round
+		// reads again (newRound)
+		r.Node.Logln(glightning.Unusual, "unable to read the forwards of ", scid, ": ", err)
+		e = earning{basis: "unknown"}
+	case volume >= node.EARN_MIN_VOLUME_MSAT:
 		e = earning{ppm: ppm, basis: "earned"}
-	}
-	if e.basis != "earned" {
+	default:
 		e.ppm, _ = r.ourFeePPM(scid, peer)
 	}
 	if r.earnings == nil {
