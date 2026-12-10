@@ -9,42 +9,61 @@ import (
 
 // review 12-06 M10: a rebalance with no route within maxppm ran up to 9
 // searches per attempt (the risk search, one fee search per hop count, the
-// cheapest); now the risk search, one fee search, and the cheapest once.
+// cheapest). Now, after the risk search, one fee search (at maxhops) and the
+// cheapest; with no risk rate, the fee searches up to SHORT_HOPS one by one,
+// then one at maxhops, and the cheapest.
 func TestNoRouteSearchesAreBounded(t *testing.T) {
 	n := &network{Graph: graph.NewGraph(), liquidity: map[string]uint64{}}
 	out := addChannel(n.Graph, "1x1x1", self, outP, 0)
 	in := addChannel(n.Graph, "5x1x1", inP, self, 0)
 	addChannel(n.Graph, "2x1x1", outP, "02a", 0)
 	addChannel(n.Graph, "3x1x1", "02a", inP, 90000) // 900 ppm on 100k sats: over maxppm 500
-	r := rebalanceOn(n, out, in, 100000000)
-	r.MaxPPM, r.Attempts, r.MaxHops = 500, 3, 8
-	before := graph.Searches.Load()
-	res := r.Run()
-	assert.Equal(t, "failure", res.Status)
-	assert.Contains(t, res.Message, "Cheapest route found was 900 ppm")
-	searches := graph.Searches.Load() - before
-	risk := int64(0)
-	if r.riskPPM() > 0 {
-		risk = 1
+	for _, tc := range []struct {
+		risk     int
+		searches int64
+		why      string
+	}{
+		{200, 3, "the risk search, one fee search, the cheapest"},
+		{-1, graph.SHORT_HOPS - 1 + 1 + 1, "the fee search's limits 2 to SHORT_HOPS, maxhops, the cheapest"},
+	} {
+		r := rebalanceOn(n, out, in, 100000000)
+		r.MaxPPM, r.Attempts, r.MaxHops, r.RiskPPM = 500, 3, 8, tc.risk
+		before := graph.Searches.Load()
+		res := r.Run()
+		assert.Equal(t, "failure", res.Status)
+		assert.Contains(t, res.Message, "Cheapest route found was 900 ppm")
+		assert.Equal(t, tc.searches, graph.Searches.Load()-before, tc.why)
+		assert.Empty(t, n.paid)
 	}
-	assert.LessOrEqual(t, searches, (risk+1)*int64(r.Attempts)+1, "risk + one fee search per attempt, the cheapest once")
-	assert.Empty(t, n.paid)
+}
 
-	// the cheapest hint: once per split (per amount)
-	r = rebalanceOn(n, out, in, 100000000)
-	r.MaxPPM, r.MaxHops = 500, 8
-	before = graph.Searches.Load()
-	_, err := r.getRoute(map[string]bool{})
-	assert.Error(t, err)
-	first := graph.Searches.Load() - before
-	before = graph.Searches.Load()
-	_, err = r.getRoute(map[string]bool{})
-	assert.Contains(t, err.Error(), "900 ppm", "the hint kept")
-	assert.Equal(t, first-1, graph.Searches.Load()-before, "no cheapest search the second time")
-	r.Amount = 50000000 // shrunk: its own hint
-	before = graph.Searches.Load()
-	_, _ = r.getRoute(map[string]bool{})
-	assert.Equal(t, first, graph.Searches.Load()-before)
+// With soft avoid, the hint comes from the search whose answer is reported:
+// the only route, over maxppm, goes through the soft-avoided 02a. The first
+// try, without 02a, searches no cheapest route; the second, with it, says
+// what that route costs (9558dba kept the first try's "none" and said there
+// was no route).
+func TestTheHintComesFromTheAnswerReported(t *testing.T) {
+	n := &network{Graph: graph.NewGraph(), liquidity: map[string]uint64{}}
+	out := addChannel(n.Graph, "1x1x1", self, outP, 0)
+	in := addChannel(n.Graph, "5x1x1", inP, self, 0)
+	addChannel(n.Graph, "2x1x1", outP, "02a", 0)
+	addChannel(n.Graph, "3x1x1", "02a", inP, 90000) // 900 ppm on 100k sats: over maxppm 500
+	r := rebalanceOn(n, out, in, 100000000)
+	r.MaxPPM, r.MaxHops, r.RiskPPM = 500, 8, 200
+	r.Soft = NewSoftAvoid([]string{"02a"}, 0)
+	before := graph.Searches.Load()
+	_, err := r.searchRoute(map[string]bool{})
+	var tooExpensive util.ErrRouteTooExpensive
+	if assert.ErrorAs(t, err, &tooExpensive) {
+		assert.Equal(t, uint64(900), tooExpensive.FeePPM, "the cheapest route, through 02a")
+	}
+	assert.Equal(t, int64(2+2+1), graph.Searches.Load()-before,
+		"each try: the risk search and one fee search; the cheapest only in the second")
+
+	_, err = r.findRoute(map[string]bool{"02a": true}, false)
+	assert.ErrorIs(t, err, util.ErrNoRoute, "no hint: no route")
+	_, err = r.findRoute(map[string]bool{}, false)
+	assert.ErrorIs(t, err, util.ErrNoRoute, "no hint: none within maxppm is no route")
 }
 
 func TestTheFewestChannelsStillWin(t *testing.T) {
@@ -63,7 +82,53 @@ func TestTheFewestChannelsStillWin(t *testing.T) {
 		assert.Equal(t, 4, len(route.Hops), "the shorter is over maxfee: the longer")
 	}
 	before := graph.Searches.Load()
+	route, err = g.GetCircularRoute(out, in, 100000000, map[string]bool{}, 8, graph.MaxFeeForPPM(100000000, 500))
+	if assert.NoError(t, err) {
+		assert.Equal(t, 3, len(route.Hops))
+		assert.Equal(t, int64(2), graph.Searches.Load()-before, "found at 3 channels: the limits 2 and 3")
+	}
+	before = graph.Searches.Load()
 	_, err = g.GetCircularRoute(out, in, 100000000, map[string]bool{"02a": true, inP: true}, 8, 1)
 	assert.ErrorIs(t, err, util.ErrNoRoute)
-	assert.Equal(t, int64(1), graph.Searches.Load()-before, "no route: one search")
+	assert.Equal(t, int64(graph.SHORT_HOPS-1+1), graph.Searches.Load()-before, "no route: 2 to SHORT_HOPS, then maxhops")
+	before = graph.Searches.Load()
+	_, err = g.GetLikelyCircularRoute(out, in, 100000000, map[string]bool{"02a": true, inP: true}, 8, 1, 200)
+	assert.ErrorIs(t, err, util.ErrNoRoute)
+	assert.Equal(t, int64(2), graph.Searches.Load()-before, "after the risk search: one fee search, at maxhops")
+	before = graph.Searches.Load()
+	_, err = g.GetCircularRoute(out, in, 100000000, map[string]bool{"02a": true, inP: true}, 3, 1)
+	assert.ErrorIs(t, err, util.ErrNoRoute)
+	assert.Equal(t, int64(2), graph.Searches.Load()-before, "maxhops 3: the limits 2 and 3, no more")
+}
+
+// A route found at maxhops longer than SHORT_HOPS is looked for again with
+// the limits in between: the 7-channel route within maxfee wins over the
+// free one of 8.
+func TestALongRouteIsLookedForAgainWithFewerChannels(t *testing.T) {
+	g := graph.NewGraph()
+	out := addChannel(g, "1x1x1", self, outP, 0)
+	in := addChannel(g, "9x1x1", inP, self, 0)
+	addChannel(g, "10x1x1", outP, "02a1", 0) // 7 channels: 02a1..02a4
+	addChannel(g, "11x1x1", "02a1", "02a2", 0)
+	addChannel(g, "12x1x1", "02a2", "02a3", 0)
+	addChannel(g, "13x1x1", "02a3", "02a4", 0)
+	addChannel(g, "14x1x1", "02a4", inP, 10000) // 100 ppm
+	addChannel(g, "20x1x1", outP, "02b1", 0)    // 8 channels, free: 02b1..02b5
+	addChannel(g, "21x1x1", "02b1", "02b2", 0)
+	addChannel(g, "22x1x1", "02b2", "02b3", 0)
+	addChannel(g, "23x1x1", "02b3", "02b4", 0)
+	addChannel(g, "24x1x1", "02b4", "02b5", 0)
+	addChannel(g, "25x1x1", "02b5", inP, 0)
+	before := graph.Searches.Load()
+	route, err := g.GetCircularRoute(out, in, 100000000, map[string]bool{}, 8, graph.MaxFeeForPPM(100000000, 500))
+	if assert.NoError(t, err) {
+		assert.Equal(t, 7, len(route.Hops), "the fewest channels within maxfee")
+		assert.Equal(t, int64(graph.SHORT_HOPS-1+1+2), graph.Searches.Load()-before, "2 to SHORT_HOPS, maxhops, then 6 and 7")
+	}
+	before = graph.Searches.Load()
+	route, err = g.GetCircularRoute(out, in, 100000000, map[string]bool{}, 8, graph.MaxFeeForPPM(100000000, 50))
+	if assert.NoError(t, err) {
+		assert.Equal(t, 8, len(route.Hops), "the 7 is over maxfee: the 8, found at maxhops")
+		assert.Equal(t, int64(graph.SHORT_HOPS-1+1+2), graph.Searches.Load()-before, "6 and 7 found none: maxhops's route, not searched again")
+	}
 }

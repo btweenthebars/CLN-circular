@@ -13,6 +13,16 @@ import (
 )
 
 func (r *Rebalance) getRoute(exclude map[string]bool) (*graph.Route, error) {
+	return r.findRoute(exclude, true)
+}
+
+// findRoute is the route a payment takes, or why there is none. With hint,
+// no route within maxppm searches the cheapest one too, to say what it
+// costs (ErrRouteTooExpensive) so maxppm can be tuned; without, it is
+// ErrNoRoute. The soft-avoid search's first try goes without: only the
+// answer it reports needs one, and a cheapest route searched with its larger
+// exclude would be another route's price.
+func (r *Rebalance) findRoute(exclude map[string]bool, hint bool) (*graph.Route, error) {
 	defer util.TimeTrack(time.Now(), "rebalance.getRoute", r.Node.Logf)
 
 	src := r.OutChannel.Destination
@@ -40,17 +50,12 @@ func (r *Rebalance) getRoute(exclude map[string]bool) (*graph.Route, error) {
 	}
 	route, err := r.Node.Graph.GetLikelyCircularRoute(r.OutChannel, r.InChannel, r.Amount, exclude, r.MaxHops, maxFee, r.riskPPM())
 	if err == util.ErrNoRoute {
-		// Say how expensive the cheapest route is, if there is one, so maxppm
-		// can be tuned: searched once per split (an attempt after another with
-		// no route found it again, a whole graph search per attempt)
-		if r.cheapest == nil || r.cheapest.amount != r.Amount { // a split that shrank: its own amount
-			r.cheapest = &cheapestHint{amount: r.Amount}
-			if cheapest, cerr := r.Node.Graph.GetCheapestCircularRoute(r.OutChannel, r.InChannel, r.Amount, exclude, r.MaxHops); cerr == nil {
-				r.cheapest.ppm, r.cheapest.found = cheapest.FeePPM(), true
-			}
+		if !hint {
+			return nil, err
 		}
-		if r.cheapest.found {
-			return nil, r.tooExpensive(r.cheapest.ppm)
+		// Say how expensive the cheapest route is, if there is one, so maxppm can be tuned.
+		if cheapest, cerr := r.Node.Graph.GetCheapestCircularRoute(r.OutChannel, r.InChannel, r.Amount, exclude, r.MaxHops); cerr == nil {
+			return nil, r.tooExpensive(cheapest.FeePPM())
 		}
 		return nil, err
 	}
@@ -63,13 +68,6 @@ func (r *Rebalance) getRoute(exclude map[string]bool) (*graph.Route, error) {
 	}
 
 	return route, nil
-}
-
-// cheapestHint is the fee of the cheapest route a split found when none
-// was within its maxppm, kept for its next attempts.
-type cheapestHint struct {
-	amount, ppm uint64
-	found       bool
 }
 
 // feePPM is fee (msat) in parts per million of amount, rounded down.

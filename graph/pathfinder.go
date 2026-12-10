@@ -93,6 +93,23 @@ func (g *Graph) GetRoute(src, dst string, amount uint64, exclude map[string]bool
 // maxHops, ours included) whose fees stay within maxFee, and the cheapest of
 // those.
 func (g *Graph) GetCircularRoute(out, in *Channel, amount uint64, exclude map[string]bool, maxHops int, maxFee uint64) (*Route, error) {
+	return g.circularRoute(out, in, amount, exclude, maxHops, maxFee, SHORT_HOPS)
+}
+
+// SHORT_HOPS: GetCircularRoute searches the hop limits up to this one by
+// one before a search at maxHops. Most routes found are this short, and
+// their searches are far cheaper than one at maxHops (mainnet, maxppm 500:
+// one at maxHops first took 4.5 times as long when routes were found).
+const SHORT_HOPS = 5
+
+// circularRoute is GetCircularRoute searching the hop limits 2 to upTo one
+// by one, then one at maxHops: the labels a lower hop limit keeps are the
+// ones this keeps of at most that many hops (a label is beaten only by one
+// with no more hops), so if it finds none, no lower limit can (review 12-06
+// M10: a search with no route ran once per hop count up to maxHops, holding
+// the graph's read locks). A route it finds, of h channels, is looked for
+// again with the limits from upTo+1 to h-1.
+func (g *Graph) circularRoute(out, in *Channel, amount uint64, exclude map[string]bool, maxHops int, maxFee uint64, upTo int) (*Route, error) {
 	search := func(hops int) (*Route, error) {
 		return g.searchRoute(searchRequest{
 			src:      out.Destination,
@@ -105,18 +122,23 @@ func (g *Graph) GetCircularRoute(out, in *Channel, amount uint64, exclude map[st
 			exclude:  exclude,
 		})
 	}
-	// One search at maxHops first: the labels a lower hop limit keeps are the
-	// ones this keeps of at most that many hops (a label is beaten only by one
-	// with no more hops), so if it finds none, no lower limit can (review
-	// 12-06 M10: a search with no route ran once per hop count, ~7.5 s per
-	// attempt on the mainnet graph, holding the graph's read locks).
+	// The first hop limit with a route within maxFee gives the answer: the
+	// cheapest route of at most that many channels has exactly that many.
+	hops := 2
+	for ; hops <= upTo && hops <= maxHops; hops++ {
+		route, err := search(hops)
+		if err != util.ErrNoRoute {
+			return route, err
+		}
+	}
+	if hops > maxHops {
+		return nil, util.ErrNoRoute // maxHops was searched
+	}
 	longest, err := search(maxHops)
 	if err != nil {
 		return nil, err
 	}
-	// The first hop limit with a route within maxFee gives the answer: the
-	// cheapest route of at most that many channels has exactly that many.
-	for hops := 2; hops < len(longest.Hops); hops++ {
+	for ; hops < len(longest.Hops); hops++ {
 		route, err := search(hops)
 		if err != util.ErrNoRoute {
 			return route, err
@@ -150,7 +172,9 @@ func (g *Graph) GetLikelyCircularRoute(out, in *Channel, amount uint64, exclude 
 		if err != util.ErrNoRoute {
 			return route, err
 		}
-		// the least costly labels may have hidden one within maxFee
+		// the least costly labels may have hidden one within maxFee; seldom,
+		// so the fee search starts at maxHops: one search when there is none
+		return g.circularRoute(out, in, amount, exclude, maxHops, maxFee, 1)
 	}
 	return g.GetCircularRoute(out, in, amount, exclude, maxHops, maxFee)
 }

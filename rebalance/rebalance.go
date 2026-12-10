@@ -13,7 +13,6 @@ import (
 )
 
 type Rebalance struct {
-	cheapest   *cheapestHint // the cheapest route's fee once searched (getRoute)
 	OutChannel *graph.Channel
 	InChannel  *graph.Channel
 	Amount     uint64

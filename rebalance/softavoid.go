@@ -155,7 +155,7 @@ func (r *Rebalance) searchRoute(exclude map[string]bool) (*graph.Route, error) {
 	if soft == nil {
 		return r.getRoute(exclude)
 	}
-	route, err := r.getRoute(soft)
+	route, err := r.findRoute(soft, false) // the hint, if any, comes from the answer below
 	if err == nil || !(errors.Is(err, util.ErrNoRoute) || errors.As(err, &util.ErrRouteTooExpensive{})) {
 		return route, err
 	}
