@@ -30,6 +30,7 @@ var (
 )
 
 type Node struct {
+	debug             bool // circular-debug: debug lines go to lightningd
 	lightning         *glightning.Lightning
 	plugin            *glightning.Plugin
 	liquidityRefresh  time.Duration
@@ -223,6 +224,9 @@ func (n *Node) applyLearned() {
 func (n *Node) setOptions(lightning *glightning.Lightning, plugin *glightning.Plugin, options map[string]glightning.Option) {
 	n.lightning = lightning
 	n.plugin = plugin
+	if o, ok := options["circular-debug"]; ok {
+		n.debug, _ = o.GetValue().(bool)
+	}
 	n.Logln(glightning.Info, "initializing node")
 
 	n.liquidityRefresh = time.Duration(options["circular-liquidity-refresh"].GetValue().(int)) * time.Minute
@@ -265,7 +269,17 @@ func (n *Node) setOptions(lightning *glightning.Lightning, plugin *glightning.Pl
 	n.lightning.SetTimeout(DEFAULT_RPC_TIMEOUT)
 }
 
+// quiet says a line is not made at all: a debug line, as a plugin, without
+// circular-debug (review 12-06: each was a notification lightningd mostly
+// dropped, with a runtime.Caller and the formatting before it).
+func (n *Node) quiet(level glightning.LogLevel) bool {
+	return level == glightning.Debug && n.plugin != nil && !n.debug
+}
+
 func (n *Node) Logf(level glightning.LogLevel, format string, v ...any) {
+	if n.quiet(level) {
+		return
+	}
 	if n.plugin != nil {
 		n.plugin.Log(util.GetCallInfo()+fmt.Sprintf(format, v...), level)
 	} else {
@@ -274,6 +288,9 @@ func (n *Node) Logf(level glightning.LogLevel, format string, v ...any) {
 }
 
 func (n *Node) Logln(level glightning.LogLevel, v ...any) {
+	if n.quiet(level) {
+		return
+	}
 	if n.plugin != nil {
 		n.plugin.Log(util.GetCallInfo()+fmt.Sprint(v...), level)
 	} else {

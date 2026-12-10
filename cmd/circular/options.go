@@ -76,6 +76,13 @@ func registerOptions(p *glightning.Plugin) {
 		log.Fatalln("error registering option circular-fee-ratio:", err)
 	}
 
+	if err := p.RegisterNewBoolOption("circular-debug",
+		"Send circular's debug lines to lightningd's log (off: they are not made at all - each was a notification, "+
+			"route dumps per payment, a line per search and per inbound fee)",
+		false); err != nil {
+		log.Fatalln("error registering option circular-debug:", err)
+	}
+
 	if err := p.RegisterNewBoolOption("circular-save-stats",
 		"Whether circular should save stats in the database",
 		true); err != nil {
