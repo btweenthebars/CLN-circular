@@ -159,3 +159,47 @@ func TestATieGoesToTheShorterDelay(t *testing.T) {
 		}
 	}
 }
+
+// review of 3458780: at 02u, the label over u->v (free, 1830 blocks after)
+// and the one over u->w (1000 msat) tie on cost and hops; u->v's expansion
+// beats u->w's on its outbound fee, and a -1000 msat inbound fee on a->u
+// brings both children to 0. Taken first by map order, u->v blocked u->w and
+// then ran past MAX_ROUTE_DELAY: no route, ~88% of the time. The shorter
+// delay is expanded first: found every time. The long delta on u->v itself
+// too: the two labels' own delays are then equal, and the delay their
+// children start from tells them apart.
+func TestTheShorterDelayIsExpandedFirst(t *testing.T) {
+	for _, onUV := range []bool{false, true} {
+		shorterDelayFirst(t, onUV)
+	}
+}
+
+func shorterDelayFirst(t *testing.T, onUV bool) {
+	g := graph.NewGraph()
+	out := addChannel(g, "1x1x1", self, outP, 0)
+	in := addChannel(g, "9x1x1", inP, self, 0)
+	addChannel(g, "2x1x1", outP, "02a", 0)
+	addChannel(g, "3x1x1", "02a", "02u", 0)
+	g.SetInboundFee("3x1x1/"+util.GetDirection("02a", "02u"), -1000, 0)
+	uv := addChannel(g, "4x1x1", "02u", "02v", 0)
+	addChannel(g, "5x1x1", "02u", "02w", 1000)
+	vin := addChannel(g, "6x1x1", "02v", inP, 0)
+	addChannel(g, "7x1x1", "02w", inP, 0)
+	if onUV {
+		uv.Delay = 1830
+	} else {
+		vin.Delay = 1830
+	}
+	maxFee := graph.MaxFeeForPPM(100000000, 500)
+	for i := 0; i < 40; i++ {
+		for _, maxHops := range []int{6, 8, 20} {
+			route, err := g.GetCircularRoute(out, in, 100000000, map[string]bool{}, maxHops, maxFee)
+			if !assert.NoError(t, err, "try %d, maxhops %d, on u->v %v", i, maxHops, onUV) {
+				return
+			}
+			assert.Equal(t, "02w", route.Hops[4].Source, "through the short delay")
+			_, err = g.GetCheapestCircularRoute(out, in, 100000000, map[string]bool{}, maxHops)
+			assert.NoError(t, err, "the hint finds it too")
+		}
+	}
+}
