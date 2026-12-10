@@ -5,6 +5,7 @@ import (
 	"container/heap"
 	"math"
 	"math/bits"
+	"sync/atomic"
 )
 
 // The route search runs backwards, from the node that receives the payment to
@@ -92,10 +93,8 @@ func (g *Graph) GetRoute(src, dst string, amount uint64, exclude map[string]bool
 // maxHops, ours included) whose fees stay within maxFee, and the cheapest of
 // those.
 func (g *Graph) GetCircularRoute(out, in *Channel, amount uint64, exclude map[string]bool, maxHops int, maxFee uint64) (*Route, error) {
-	// The first hop limit with a route within maxFee gives the answer: the
-	// cheapest route of at most that many channels has exactly that many.
-	for hops := 2; hops <= maxHops; hops++ {
-		route, err := g.searchRoute(searchRequest{
+	search := func(hops int) (*Route, error) {
+		return g.searchRoute(searchRequest{
 			src:      out.Destination,
 			dst:      in.Source,
 			firstHop: out,
@@ -105,11 +104,25 @@ func (g *Graph) GetCircularRoute(out, in *Channel, amount uint64, exclude map[st
 			maxFee:   maxFee,
 			exclude:  exclude,
 		})
+	}
+	// One search at maxHops first: the labels a lower hop limit keeps are the
+	// ones this keeps of at most that many hops (a label is beaten only by one
+	// with no more hops), so if it finds none, no lower limit can (review
+	// 12-06 M10: a search with no route ran once per hop count, ~7.5 s per
+	// attempt on the mainnet graph, holding the graph's read locks).
+	longest, err := search(maxHops)
+	if err != nil {
+		return nil, err
+	}
+	// The first hop limit with a route within maxFee gives the answer: the
+	// cheapest route of at most that many channels has exactly that many.
+	for hops := 2; hops < len(longest.Hops); hops++ {
+		route, err := search(hops)
 		if err != util.ErrNoRoute {
 			return route, err
 		}
 	}
-	return nil, util.ErrNoRoute
+	return longest, nil
 }
 
 // GetLikelyCircularRoute is GetCircularRoute weighing each route's fees
@@ -238,7 +251,11 @@ func (g *Graph) searchRoute(req searchRequest) (*Route, error) {
 	return newRouteFromChannels(req.src, req.dst, req.amount, channels, g), nil
 }
 
+// Searches counts the searches made (tests: how many a rebalance needed).
+var Searches atomic.Int64
+
 func (g *Graph) search(req searchRequest) ([]*Channel, error) {
+	Searches.Add(1)
 	g.channelsLock.RLock()
 	g.adjacencyListLock.RLock()
 	g.inboundFeesLock.RLock()

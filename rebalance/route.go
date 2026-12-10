@@ -40,9 +40,17 @@ func (r *Rebalance) getRoute(exclude map[string]bool) (*graph.Route, error) {
 	}
 	route, err := r.Node.Graph.GetLikelyCircularRoute(r.OutChannel, r.InChannel, r.Amount, exclude, r.MaxHops, maxFee, r.riskPPM())
 	if err == util.ErrNoRoute {
-		// Say how expensive the cheapest route is, if there is one, so maxppm can be tuned.
-		if cheapest, cerr := r.Node.Graph.GetCheapestCircularRoute(r.OutChannel, r.InChannel, r.Amount, exclude, r.MaxHops); cerr == nil {
-			return nil, r.tooExpensive(cheapest.FeePPM())
+		// Say how expensive the cheapest route is, if there is one, so maxppm
+		// can be tuned: searched once per split (an attempt after another with
+		// no route found it again, a whole graph search per attempt)
+		if r.cheapest == nil || r.cheapest.amount != r.Amount { // a split that shrank: its own amount
+			r.cheapest = &cheapestHint{amount: r.Amount}
+			if cheapest, cerr := r.Node.Graph.GetCheapestCircularRoute(r.OutChannel, r.InChannel, r.Amount, exclude, r.MaxHops); cerr == nil {
+				r.cheapest.ppm, r.cheapest.found = cheapest.FeePPM(), true
+			}
+		}
+		if r.cheapest.found {
+			return nil, r.tooExpensive(r.cheapest.ppm)
 		}
 		return nil, err
 	}
@@ -55,6 +63,13 @@ func (r *Rebalance) getRoute(exclude map[string]bool) (*graph.Route, error) {
 	}
 
 	return route, nil
+}
+
+// cheapestHint is the fee of the cheapest route a split found when none
+// was within its maxppm, kept for its next attempts.
+type cheapestHint struct {
+	amount, ppm uint64
+	found       bool
 }
 
 // feePPM is fee (msat) in parts per million of amount, rounded down.
