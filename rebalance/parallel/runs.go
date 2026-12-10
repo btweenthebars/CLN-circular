@@ -1,6 +1,7 @@
 package parallel
 
 import (
+	"circular/util"
 	"sync"
 	"time"
 
@@ -94,7 +95,8 @@ func (c *ResultsCmd) New() interface{} {
 	return &ResultsCmd{}
 }
 
-func (c *ResultsCmd) Call() (jrpc2.Result, error) {
+func (c *ResultsCmd) Call() (res jrpc2.Result, err error) {
+	defer util.Recover("ResultsCmd", &err)
 	return &ResultsCmd{Target: c.Target, Runs: listRuns(c.Target)}, nil
 }
 

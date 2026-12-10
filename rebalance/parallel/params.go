@@ -3,6 +3,7 @@ package parallel
 import (
 	"circular/rebalance"
 	"circular/util"
+	"fmt"
 	"github.com/elementsproject/glightning/glightning"
 	"math"
 )
@@ -11,7 +12,24 @@ const (
 	DEFAULT_AMOUNT       = 400000
 	DEFAULT_SPLITS       = 4
 	DEFAULT_SPLIT_AMOUNT = 100000
+
+	MAX_SPLITS       = 100                   // splits in flight at once
+	MAX_AMOUNT_SAT   = 2_100_000_000_000_000 // all the bitcoin there is: amount × 1000 can't overflow
+	MAX_MAXTIME_S    = 30 * 24 * 3600        // a month: time.Duration overflows far above it
+	MAX_RETRYEVERY_S = 24 * 3600
 )
+
+// checkTimes refuses a maxtime or retryevery no run needs (a huge one wraps
+// time.Duration around).
+func checkTimes(maxTime, retryEvery int) error {
+	if maxTime > MAX_MAXTIME_S {
+		return fmt.Errorf("maxtime %d s: at most %d (30 days)", maxTime, MAX_MAXTIME_S)
+	}
+	if retryEvery > MAX_RETRYEVERY_S {
+		return fmt.Errorf("retryevery %d s: at most %d (a day)", retryEvery, MAX_RETRYEVERY_S)
+	}
+	return nil
+}
 
 func (r *AbstractRebalance) setGenericDefaults() {
 	if r.amount == 0 {
@@ -48,6 +66,15 @@ func (r *AbstractRebalance) setGenericDefaults() {
 }
 
 func (r *AbstractRebalance) validateGenericParameters() error {
+	if r.splits < 0 || r.splits > MAX_SPLITS {
+		return fmt.Errorf("splits %d: 1 to %d (0: the default, %d)", r.splits, MAX_SPLITS, DEFAULT_SPLITS)
+	}
+	if err := rebalance.CheckMaxHops(r.maxHops); err != nil {
+		return err
+	}
+	if r.amount/1000 > MAX_AMOUNT_SAT || r.splitAmount/1000 > MAX_AMOUNT_SAT {
+		return fmt.Errorf("amount / splitamount over %d sat", uint64(MAX_AMOUNT_SAT))
+	}
 	if r.amount < r.splitAmount {
 		return util.ErrAmountLessThanSplitAmount
 	}

@@ -97,19 +97,35 @@ func TestSplitEconomics(t *testing.T) {
 	assert.Empty(t, a.newSplit(cheap, target, cheap, 100000000).LimitWhy, "held at maxppm: no limit of its own")
 	a.maxPPM = 1000
 
-	// too few forwards, or none readable: our fee on it stands in
-	for _, f := range []*forwardsOf{
-		{ppm: map[string]uint64{"9x1x1": 500}, sats: map[string]uint64{"9x1x1": 50000}},
-		{err: errors.New("rpc")},
-	} {
-		a = quoteRun(n, target, "", cheap)
-		a.maxPPM, a.feeRatio, a.forwards = 1000, 0.8, f.read
-		e = a.splitEconomics(cheap)
-		assert.Equal(t, earning{ppm: 600, basis: "current fee"}, e.earn)
-		assert.Equal(t, uint64(380), e.limit, "0.8 × 600 − 100")
-		assert.Equal(t, "feeratio 0.8 × 600 ppm, our fee on the filled channel (too few forwards to go by), − 100 ppm "+
-			"our fee on the drained one", e.why(0.8))
+	// too few forwards: our fee on it stands in
+	f := &forwardsOf{ppm: map[string]uint64{"9x1x1": 500}, sats: map[string]uint64{"9x1x1": 50000}}
+	a = quoteRun(n, target, "", cheap)
+	a.maxPPM, a.feeRatio, a.forwards = 1000, 0.8, f.read
+	e = a.splitEconomics(cheap)
+	assert.Equal(t, earning{ppm: 600, basis: "current fee"}, e.earn)
+	assert.Equal(t, uint64(380), e.limit, "0.8 × 600 − 100")
+	assert.Equal(t, "feeratio 0.8 × 600 ppm, our fee on the filled channel (too few forwards to go by), − 100 ppm "+
+		"our fee on the drained one", e.why(0.8))
+
+	// none readable: unknown, nothing paid on a guess (review 12-06: our fee
+	// stood in, far above what the channel earned), and read again next time
+	reads := 0
+	a = quoteRun(n, target, "", cheap)
+	a.maxPPM, a.feeRatio = 1000, 0.8
+	a.forwards = func(scid string, since time.Time) (uint64, uint64, error) {
+		reads++
+		return 0, 0, errors.New("rpc")
 	}
+	e = a.splitEconomics(cheap)
+	assert.Equal(t, earning{basis: "unknown"}, e.earn)
+	assert.Equal(t, uint64(0), e.limit, "nothing is paid")
+	assert.Contains(t, e.why(0.8), "its forwards could not be read: nothing is paid on a guess")
+	_, why := a.notWorth(cheap)
+	assert.Contains(t, why, "could not be read", "the candidate says why it is left")
+	a.splitEconomics(cheap)
+	assert.Equal(t, 3, reads, "not kept: read again each time")
+	a.forwards = (&forwardsOf{ppm: map[string]uint64{"9x1x1": 500}, sats: map[string]uint64{"9x1x1": 5000000}}).read
+	assert.Equal(t, "earned", a.splitEconomics(cheap).earn.basis, "readable again: earned")
 
 	// circular-push out of 1x1x1 (we charge 50 ppm) into 8x1x1, whose
 	// forwards earned 300 ppm

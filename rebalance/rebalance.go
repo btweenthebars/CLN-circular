@@ -185,6 +185,9 @@ func NewRebalance(outChannel, inChannel *graph.Channel, amount, maxppm uint64, a
 }
 
 func (r *Rebalance) Setup() error {
+	if err := CheckMaxHops(r.MaxHops); err != nil {
+		return err
+	}
 	r.setDefaults()
 
 	if err := r.Node.AvoidListError(); err != nil {
@@ -286,9 +289,11 @@ func (r *Rebalance) Run() *Result {
 
 		// sendpay timeout
 		if errors.Is(err, util.ErrSendPayTimeout) {
-			lastError = "rebalancing timed out after " +
-				strconv.Itoa(node.SENDPAY_TIMEOUT) +
-				"s."
+			wait, what := node.SENDPAY_TIMEOUT, "rebalancing"
+			if r.ProbeOnly {
+				wait, what = node.PROBE_TIMEOUT, "the probe" // 30 s, not the payments' 120
+			}
+			lastError = what + " timed out after " + strconv.Itoa(wait) + "s."
 			break
 		}
 
@@ -341,6 +346,10 @@ func (r *Rebalance) Run() *Result {
 // or channel to avoid.
 func (r *Rebalance) knownRoute(exclude map[string]bool) *graph.Route {
 	if len(r.Route) == 0 {
+		return nil
+	}
+	if r.MaxHops > 0 && len(r.Route) > r.MaxHops {
+		r.Node.Logf(glightning.Debug, "the route that worked before has %d channels, more than maxhops %d: searching", len(r.Route), r.MaxHops)
 		return nil
 	}
 	route, err := r.Node.Graph.GetRouteOverChannels(r.Route, r.Amount)

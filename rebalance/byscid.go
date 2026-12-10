@@ -27,10 +27,14 @@ func (r *RebalanceByScid) New() interface{} {
 	return &RebalanceByScid{}
 }
 
-func (r *RebalanceByScid) Call() (jrpc2.Result, error) {
+func (r *RebalanceByScid) Call() (res jrpc2.Result, err error) {
+	defer util.Recover("RebalanceByScid", &err)
 	r.Node = node.GetNode()
 	if r.InScid == "" || r.OutScid == "" {
 		return nil, util.ErrNoRequiredParameter
+	}
+	if r.InScid == r.OutScid {
+		return nil, util.ErrSameScid
 	}
 
 	outgoingChannel, err := r.Node.GetOutgoingChannelFromScid(r.OutScid)

@@ -29,7 +29,8 @@ func (s *Stats) New() interface{} {
 	return &Stats{}
 }
 
-func (s *Stats) Call() (jrpc2.Result, error) {
+func (s *Stats) Call() (res jrpc2.Result, err error) {
+	defer util.Recover("Stats", &err)
 	return GetNode().GetStats(), nil
 }
 

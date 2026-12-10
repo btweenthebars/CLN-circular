@@ -56,16 +56,17 @@ func (r *RebalancePull) New() interface{} {
 	return &RebalancePull{}
 }
 
-func (r *RebalancePull) Call() (jrpc2.Result, error) {
+func (r *RebalancePull) Call() (res jrpc2.Result, err error) {
+	defer util.Recover("RebalancePull", &err)
 	if err := r.prepare(); err != nil {
 		return nil, err
 	}
 	run := startRun("pull", r.InScid, r.Amount, r.MaxPPM)
 	probeOnlyRun(run, r.ProbeOnly)
 	r.FireCandidates()
-	res, err := r.WaitForResult()
-	endRun(run, res, err)
-	return res, err
+	out, werr := r.WaitForResult()
+	endRun(run, out, werr)
+	return out, werr
 }
 
 // prepare reads the parameters and finds the candidates, in the order a run
@@ -216,6 +217,9 @@ func (r *RebalancePull) setDefaults() {
 
 func (r *RebalancePull) validateParameters() error {
 	if err := r.validateGenericParameters(); err != nil {
+		return err
+	}
+	if err := checkTimes(int(r.MaxTime), int(r.RetryEvery)); err != nil {
 		return err
 	}
 	if r.DepleteUpToPercent > 1 || r.DepleteUpToPercent < 0 {

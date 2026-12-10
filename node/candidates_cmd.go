@@ -52,7 +52,8 @@ func (c *CandidatesCmd) New() interface{} {
 	return &CandidatesCmd{}
 }
 
-func (c *CandidatesCmd) Call() (jrpc2.Result, error) {
+func (c *CandidatesCmd) Call() (res jrpc2.Result, err error) {
+	defer util.Recover("CandidatesCmd", &err)
 	return GetNode().candidateViews(c.Scid, c.Limit), nil
 }
 

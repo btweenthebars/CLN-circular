@@ -19,7 +19,8 @@ func (s *DeleteStats) New() interface{} {
 	return &DeleteStats{}
 }
 
-func (s *DeleteStats) Call() (jrpc2.Result, error) {
+func (s *DeleteStats) Call() (res jrpc2.Result, err error) {
+	defer util.Recover("DeleteStats", &err)
 	return GetNode().DeleteStats(), nil
 }
 

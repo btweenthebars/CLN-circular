@@ -23,7 +23,7 @@ const notWorthIt = "not worth it at feeratio"
 // earning is what a channel's liquidity earns, in ppm, and on what basis.
 type earning struct {
 	ppm   uint64
-	basis string // "earned": its forwards; "current fee": too few forwards
+	basis string // "earned": its forwards; "current fee": too few forwards; "unknown": they could not be read
 }
 
 // economics is what a split over a candidate may pay: maxppm, or with a fee
@@ -44,13 +44,19 @@ type economics struct {
 // the drained one".
 func (e economics) why(ratio float64) string {
 	earned := fmt.Sprintf("%d ppm earned by the filled channel", e.earn.ppm)
-	if e.earn.basis != "earned" {
+	if e.earn.basis == "unknown" {
+		earned = "what the filled channel earns (its forwards could not be read: nothing is paid on a guess),"
+	} else if e.earn.basis != "earned" {
 		earned = fmt.Sprintf("%d ppm, our fee on the filled channel (too few forwards to go by),", e.earn.ppm)
 	}
 	return fmt.Sprintf("feeratio %g × %s − %d ppm our fee on the drained one", ratio, earned, e.drain)
 }
 
 func (e economics) String() string {
+	if e.earn.basis == "unknown" {
+		return fmt.Sprintf("what the filled channel earns is unknown (its forwards could not be read), the drained "+
+			"one charges %d ppm: limit %d ppm", e.drain, e.limit)
+	}
 	return fmt.Sprintf("the filled channel earns %d ppm (%s), the drained one charges %d ppm: limit %d ppm",
 		e.earn.ppm, e.earn.basis, e.drain, e.limit)
 }
@@ -104,11 +110,15 @@ func (r *AbstractRebalance) readForwards() func(scid string, since time.Time) (u
 // keepEarning keeps, for the run, what the channel scid with peer earns
 // from what reading its forwards gave.
 func (r *AbstractRebalance) keepEarning(scid, peer string, ppm, volume uint64, err error) earning {
-	e := earning{basis: "current fee"}
-	switch {
-	case err != nil:
+	if err != nil {
+		// unknown: nothing is paid on a guess (it was our current fee, which
+		// may be far above what the channel earns); not kept, so the next
+		// split reads again
 		r.Node.Logln(glightning.Unusual, "unable to read the forwards of ", scid, ": ", err)
-	case volume >= node.EARN_MIN_VOLUME_MSAT:
+		return earning{basis: "unknown"}
+	}
+	e := earning{basis: "current fee"}
+	if volume >= node.EARN_MIN_VOLUME_MSAT {
 		e = earning{ppm: ppm, basis: "earned"}
 	}
 	if e.basis != "earned" {

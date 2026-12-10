@@ -20,8 +20,22 @@ const (
 )
 
 // timedOutProbes are the probes still in flight when SendProbe stopped
-// waiting: their records are deleted when they fail (OnPaymentFailure)
+// waiting (hash -> when): their records are deleted when they fail
+// (OnPaymentFailure). One whose failure never came (a notification missed)
+// is forgotten after TIMED_OUT_KEEP.
 var timedOutProbes sync.Map
+
+const TIMED_OUT_KEEP = 24 * time.Hour
+
+// forgetOldTimedOut drops timed-out probes older than TIMED_OUT_KEEP.
+func forgetOldTimedOut(now time.Time) {
+	timedOutProbes.Range(func(k, v interface{}) bool {
+		if at, ok := v.(time.Time); !ok || now.Sub(at) > TIMED_OUT_KEEP {
+			timedOutProbes.Delete(k)
+		}
+		return true
+	})
+}
 
 // ErrProbeSettled would mean someone settled a probe, which needs a preimage
 // that was never made: it cannot happen.
@@ -68,7 +82,8 @@ func (n *Node) SendProbe(route *graph.Route) error {
 	if err.Error() != util.ErrSendPayTimeout.Error() {
 		n.deletePayment(hash)
 	} else {
-		timedOutProbes.Store(hash, true)
+		forgetOldTimedOut(time.Now())
+		timedOutProbes.Store(hash, time.Now())
 	}
 	return err
 }

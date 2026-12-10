@@ -2,6 +2,7 @@ package node
 
 import (
 	"circular/graph"
+	"circular/util"
 	"math"
 	"sort"
 
@@ -39,7 +40,8 @@ func (c *NodesCmd) New() interface{} {
 	return &NodesCmd{}
 }
 
-func (c *NodesCmd) Call() (jrpc2.Result, error) {
+func (c *NodesCmd) Call() (res jrpc2.Result, err error) {
+	defer util.Recover("NodesCmd", &err)
 	return GetNode().rememberedNodes(c.Limit), nil
 }
 

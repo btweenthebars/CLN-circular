@@ -99,7 +99,8 @@ func (q *RebalanceQuote) New() interface{} {
 	return &RebalanceQuote{}
 }
 
-func (q *RebalanceQuote) Call() (jrpc2.Result, error) {
+func (q *RebalanceQuote) Call() (res jrpc2.Result, err error) {
+	defer util.Recover("RebalanceQuote", &err)
 	started := time.Now()
 	if _, _, _, err := q.measureLimits(); err != nil {
 		return nil, err
@@ -164,6 +165,9 @@ func (q *RebalanceQuote) push() *RebalancePush {
 // quotePair quotes one rebalance from OutScid to InScid, as circular would
 // send it: amount is the payment.
 func (q *RebalanceQuote) quotePair(n *node.Node) (*Quote, error) {
+	if q.OutScid == q.InScid {
+		return nil, util.ErrSameScid
+	}
 	out, err := n.GetOutgoingChannelFromScid(q.OutScid)
 	if err != nil {
 		return nil, err

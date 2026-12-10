@@ -56,16 +56,17 @@ func (r *RebalancePush) New() interface{} {
 	return &RebalancePush{}
 }
 
-func (r *RebalancePush) Call() (jrpc2.Result, error) {
+func (r *RebalancePush) Call() (res jrpc2.Result, err error) {
+	defer util.Recover("RebalancePush", &err)
 	if err := r.prepare(); err != nil {
 		return nil, err
 	}
 	run := startRun("push", r.OutScid, r.Amount, r.MaxPPM)
 	probeOnlyRun(run, r.ProbeOnly)
 	r.FireCandidates()
-	res, err := r.WaitForResult()
-	endRun(run, res, err)
-	return res, err
+	out, werr := r.WaitForResult()
+	endRun(run, out, werr)
+	return out, werr
 }
 
 // prepare reads the parameters and finds the candidates, in the order a run
@@ -206,6 +207,9 @@ func (r *RebalancePush) Fire(candidate *graph.Channel, amount uint64) {
 
 func (r *RebalancePush) validateParameters() error {
 	if err := r.validateGenericParameters(); err != nil {
+		return err
+	}
+	if err := checkTimes(int(r.MaxTime), int(r.RetryEvery)); err != nil {
 		return err
 	}
 	if r.FillUpToPercent > 1 || r.FillUpToPercent < 0 {

@@ -1,6 +1,7 @@
 package node
 
 import (
+	"circular/util"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -224,7 +225,8 @@ func (c *AvoidCmd) New() interface{} {
 	return &AvoidCmd{}
 }
 
-func (c *AvoidCmd) Call() (jrpc2.Result, error) {
+func (c *AvoidCmd) Call() (res jrpc2.Result, err error) {
+	defer util.Recover("AvoidCmd", &err)
 	n := GetNode()
 	return n.AvoidCall(n.dataDir, c)
 }

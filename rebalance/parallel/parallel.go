@@ -227,7 +227,13 @@ func (r *AbstractRebalance) Init(amount, maxppm, splitamount, minsplit uint64, s
 	r.attempts = attempts
 	r.maxHops = maxhops
 	r.setGenericDefaults()
-	r.RebalanceResultChan = make(chan *rebalance2.Result, r.splits)
+	// a negative splits (refused by validateGenericParameters after this)
+	// must not panic here: glightning has no recover, the plugin would exit
+	capacity := r.splits
+	if capacity < 1 {
+		capacity = 1
+	}
+	r.RebalanceResultChan = make(chan *rebalance2.Result, capacity)
 	r.Node.Logln(glightning.Debug, "AbstractRebalance initialized")
 }
 

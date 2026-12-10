@@ -14,7 +14,17 @@ const (
 	DEFAULT_ATTEMPTS       = 1
 	DEFAULT_MAX_NODE_FAILS = 5
 	DEFAULT_MAXHOPS        = 8
+	// MAX_HOPS: an onion carries about 20 hops; a longer route cannot be sent
+	MAX_HOPS = 20
 )
+
+// CheckMaxHops refuses a maxhops no route can have (0 or less: the default).
+func CheckMaxHops(maxHops int) error {
+	if maxHops > MAX_HOPS {
+		return fmt.Errorf("maxhops %d: at most %d (an onion carries about 20 hops)", maxHops, MAX_HOPS)
+	}
+	return nil
+}
 
 func (r *Rebalance) checkConnections(inChannel, outChannel *glightning.PeerChannel) error {
 	//validate that the channels are in normal state

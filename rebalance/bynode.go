@@ -66,13 +66,14 @@ func (r *RebalanceByNode) getBestIncomingChannel() (*graph.Channel, error) {
 	return r.Node.GetIncomingChannelFromScid(best.ShortChannelId)
 }
 
-func (r *RebalanceByNode) Call() (jrpc2.Result, error) {
+func (r *RebalanceByNode) Call() (res jrpc2.Result, err error) {
+	defer util.Recover("RebalanceByNode", &err)
 	r.Node = node.GetNode()
 	if r.InNode == "" || r.OutNode == "" {
 		return nil, util.ErrNoRequiredParameter
 	}
 
-	err := r.validatePeers()
+	err = r.validatePeers()
 	if err != nil {
 		return nil, err
 	}

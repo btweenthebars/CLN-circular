@@ -38,6 +38,7 @@ var (
 	ErrSelfNode                    = errors.New("one of the nodes is self")
 	ErrNoPeers                     = errors.New("no peers yet")
 	ErrSameIncomingAndOutgoingNode = errors.New("incoming and outgoing nodes are the same")
+	ErrSameScid                    = errors.New("outscid and inscid are the same channel: a payment from it back into it moves nothing")
 	ErrNoPeerChannel               = errors.New("not a peer or peer channel")
 	ErrNoSuchNode                  = errors.New("no such node")
 	ErrNoPeer                      = errors.New("no peer")

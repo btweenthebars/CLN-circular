@@ -277,7 +277,8 @@ func (g *Graph) PruneChannels() {
 }
 
 // pruneInboundFees removes inbound fee entries whose SCID is no longer present
-// in g.Channels. Must be called with channelsLock and inboundFeesLock both held.
+// in g.Channels. Must be called with channelsLock held; it takes
+// inboundFeesLock itself.
 func (g *Graph) pruneInboundFees() {
 	g.inboundFeesLock.Lock()
 	defer g.inboundFeesLock.Unlock()
@@ -472,8 +473,10 @@ func (g *Graph) RefreshLiquidity(refreshThreshold time.Duration) int {
 
 	for _, c := range g.Channels {
 		if c.Timestamp+int64(refreshThreshold.Seconds()) < now {
+			if c.learned() { // the log's "reset": beliefs, not every old channel
+				hits++
+			}
 			c.ResetLiquidity()
-			hits++
 		}
 	}
 

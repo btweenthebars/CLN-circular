@@ -1,6 +1,7 @@
 package node
 
 import (
+	"circular/util"
 	"fmt"
 	"github.com/elementsproject/glightning/jrpc2"
 	"time"
@@ -18,7 +19,8 @@ func (a *ActivePaymentsCmd) New() interface{} {
 	return &ActivePaymentsCmd{}
 }
 
-func (a *ActivePaymentsCmd) Call() (jrpc2.Result, error) {
+func (a *ActivePaymentsCmd) Call() (res jrpc2.Result, err error) {
+	defer util.Recover("ActivePaymentsCmd", &err)
 	n := GetNode()
 	n.activePaymentsLock.RLock()
 	activePayments := make([]*ActivePayment, 0, len(n.ActivePayments))
