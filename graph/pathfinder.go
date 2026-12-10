@@ -105,7 +105,9 @@ const SHORT_HOPS = 5
 // circularRoute is GetCircularRoute searching the hop limits 2 to upTo one
 // by one, then one at maxHops: the labels a lower hop limit keeps are the
 // ones this keeps of at most that many hops (a label is beaten only by one
-// with no more hops), so if it finds none, no lower limit can (review 12-06
+// with no more hops, and an exact tie goes to the shorter delay, so the one
+// kept is never cut by MAX_ROUTE_DELAY where the other would not be), so if
+// it finds none, no lower limit can (review 12-06
 // M10: a search with no route ran once per hop count up to maxHops, holding
 // the graph's read locks). A route it finds, of h channels, is looked for
 // again with the limits from upTo+1 to h-1.
@@ -312,27 +314,34 @@ func (g *Graph) search(req searchRequest) ([]*Channel, error) {
 	// higher cost. Comparing the fee as well as the cost keeps a label within
 	// maxFee that a cheaper-cost one, later over maxFee, would otherwise hide.
 	// Without a risk rate, cost is fee and this is the lowest fee per hop count.
+	// An exact tie goes to the lower delay: settled by map order instead, a
+	// tie lost to a label that later runs past MAX_ROUTE_DELAY hid a route at
+	// random, and a search at a lower hop limit could find what one at maxHops
+	// missed (circularRoute relies on it never doing so).
 	best := make(map[string][]mark)
-	dominated := func(id string, hops int, fee, cost uint64, popped bool) bool {
+	dominated := func(id string, hops int, fee, cost uint64, delay uint, popped bool) bool {
 		for _, m := range best[id] {
 			if m.hops <= hops && m.fee <= fee && m.cost <= cost {
-				// a popped label finds its own mark: only another one beats it
-				if popped && m.hops == hops && m.fee == fee && m.cost == cost {
-					continue
+				if m.hops == hops && m.fee == fee && m.cost == cost {
+					// a tie: a longer delay doesn't beat it, and a popped
+					// label finds its own mark (only another one beats it)
+					if m.delay > delay || (popped && m.delay == delay) {
+						continue
+					}
 				}
 				return true
 			}
 		}
 		return false
 	}
-	record := func(id string, hops int, fee, cost uint64) {
+	record := func(id string, hops int, fee, cost uint64, delay uint) { // after dominated said no
 		kept := best[id][:0]
 		for _, m := range best[id] {
 			if !(hops <= m.hops && fee <= m.fee && cost <= m.cost) {
 				kept = append(kept, m)
 			}
 		}
-		best[id] = append(kept, mark{hops, fee, cost})
+		best[id] = append(kept, mark{hops, fee, cost, delay})
 	}
 
 	// expanded[u] holds the labels already expanded at node u, as (hops, fee,
@@ -362,10 +371,10 @@ func (g *Graph) search(req searchRequest) ([]*Channel, error) {
 					continue
 				}
 				cost := req.channelCost(channel, req.amount)
-				if pathHops < 1 || cost == math.MaxUint64 || dominated(id, 1, 0, cost, false) {
+				if pathHops < 1 || cost == math.MaxUint64 || dominated(id, 1, 0, cost, INITIAL_DELAY, false) {
 					continue
 				}
-				record(id, 1, 0, cost)
+				record(id, 1, 0, cost, INITIAL_DELAY)
 				heap.Push(pq, &label{channel: channel, id: id, hops: 1, cost: cost, amount: req.amount, delay: INITIAL_DELAY})
 			}
 		}
@@ -377,7 +386,7 @@ func (g *Graph) search(req searchRequest) ([]*Channel, error) {
 		if current.final {
 			return current.path(), nil
 		}
-		if current.id != "" && dominated(current.id, current.hops, current.fee, current.cost, true) {
+		if current.id != "" && dominated(current.id, current.hops, current.fee, current.cost, current.delay, true) {
 			continue
 		}
 
@@ -416,7 +425,7 @@ func (g *Graph) search(req searchRequest) ([]*Channel, error) {
 		if current.hops+1 > pathHops || delay > MAX_ROUTE_DELAY {
 			continue
 		}
-		if !addExpansion(expanded, u, expansion{current.hops, current.fee, addSaturating(current.fee, outboundFee), current.cost - current.fee}) {
+		if !addExpansion(expanded, u, expansion{current.hops, current.fee, addSaturating(current.fee, outboundFee), current.cost - current.fee, delay}) {
 			continue
 		}
 
@@ -450,10 +459,10 @@ func (g *Graph) search(req searchRequest) ([]*Channel, error) {
 					continue
 				}
 				hops := current.hops + 1
-				if dominated(id, hops, totalFee, cost, false) {
+				if dominated(id, hops, totalFee, cost, delay, false) {
 					continue
 				}
-				record(id, hops, totalFee, cost)
+				record(id, hops, totalFee, cost, delay)
 				heap.Push(pq, &label{
 					channel: channel,
 					id:      id,
@@ -471,10 +480,12 @@ func (g *Graph) search(req searchRequest) ([]*Channel, error) {
 	return nil, util.ErrNoRoute
 }
 
-// mark is a label's place in best: its hops, fee and cost.
+// mark is a label's place in best: its hops, fee and cost, and its delay
+// (only for a tie).
 type mark struct {
 	hops      int
 	fee, cost uint64
+	delay     uint
 }
 
 type expansion struct {
@@ -482,18 +493,23 @@ type expansion struct {
 	fee          uint64
 	withOutbound uint64
 	uncertainty  uint64 // cost - fee: what a later channel's cost adds to cannot change it
+	delay        uint   // the delay its channels into u start from: only for a tie, as in best
 }
 
 // addExpansion records e at node u, unless an earlier expansion there makes it
 // pointless, in which case it returns false.
 func addExpansion(expanded map[string][]expansion, u string, e expansion) bool {
 	list := expanded[u]
+	tie := func(a, b expansion) bool {
+		return a.hops == b.hops && a.fee == b.fee && a.withOutbound == b.withOutbound && a.uncertainty == b.uncertainty
+	}
 	for _, x := range list {
-		if x.hops <= e.hops && x.fee <= e.fee && x.withOutbound <= e.withOutbound && x.uncertainty <= e.uncertainty {
+		if x.hops <= e.hops && x.fee <= e.fee && x.withOutbound <= e.withOutbound && x.uncertainty <= e.uncertainty &&
+			!(tie(x, e) && x.delay > e.delay) { // a tie goes to the shorter delay (see best)
 			return false
 		}
 	}
-	// drop the expansions that e makes pointless
+	// drop the expansions that e makes pointless (a tie left is one with a longer delay)
 	kept := list[:0]
 	for _, x := range list {
 		if !(e.hops <= x.hops && e.fee <= x.fee && e.withOutbound <= x.withOutbound && e.uncertainty <= x.uncertainty) {

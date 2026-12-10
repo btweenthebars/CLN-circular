@@ -71,19 +71,26 @@ func TestResultsCmd(t *testing.T) {
 	}
 }
 
-// runCall: a panic in the run becomes the call's error and ends the run as
-// failed (a measure no longer waits for it); a panic in prepare starts no
-// run; without a panic the run ends with its own result.
+// runCall: a panic in the run becomes the call's error, halts the splits out
+// (they would go on paying unseen) and ends the run as failed (a measure no
+// longer waits for it); a panic in prepare starts no run; without a panic
+// the run ends with its own result, nothing halted.
 func TestAPanicEndsItsRun(t *testing.T) {
 	resetRuns(t)
+	halted := 0
+	halt := func() { halted++ }
 	start := func() *Run { return startRun("pull", "1x1x1", 100, 10) }
 	res, err := runCall("RebalancePull", func() error { return nil }, start, func() (jrpc2.Result, error) {
 		var m map[string]int
 		m["x"] = 1 // a nil map: panics
 		return &Result{}, nil
-	})
-	if res != nil || err == nil || !strings.Contains(err.Error(), "RebalancePull: internal error") {
+	}, halt)
+	if res != nil || err == nil || !strings.Contains(err.Error(), "RebalancePull: internal error") ||
+		!strings.Contains(err.Error(), "what it had paid stands") || !strings.Contains(err.Error(), "splits out were halted") {
 		t.Fatalf("the panic is the error: %v %v", res, err)
+	}
+	if halted != 1 {
+		t.Fatalf("the splits out halted once, got %d", halted)
 	}
 	got := listRuns("1x1x1")
 	if len(got) != 1 || got[0].Status != "failed" || !strings.Contains(got[0].Error, "internal error") || got[0].Ended == 0 {
@@ -96,24 +103,27 @@ func TestAPanicEndsItsRun(t *testing.T) {
 	resetRuns(t)
 	started := false
 	_, err = runCall("RebalancePush", func() error { panic("in prepare") },
-		func() *Run { started = true; return start() }, func() (jrpc2.Result, error) { return nil, nil })
-	if err == nil || started || len(listRuns("")) != 0 {
-		t.Fatalf("a panic in prepare starts no run: %v %v %+v", err, started, listRuns(""))
+		func() *Run { started = true; return start() }, func() (jrpc2.Result, error) { return nil, nil }, halt)
+	if err == nil || started || len(listRuns("")) != 0 || halted != 1 {
+		t.Fatalf("a panic in prepare starts no run, halts nothing: %v %v %+v %d", err, started, listRuns(""), halted)
 	}
 	_, err = runCall("RebalancePush", func() error { return errors.New("no candidates") }, start,
-		func() (jrpc2.Result, error) { return nil, nil })
+		func() (jrpc2.Result, error) { return nil, nil }, halt)
 	if err == nil || err.Error() != "no candidates" || len(listRuns("")) != 0 {
 		t.Fatalf("prepare's error, no run: %v %+v", err, listRuns(""))
 	}
 
 	want := &Result{RebalanceTarget: 100}
-	res, err = runCall("RebalancePull", func() error { return nil }, start, func() (jrpc2.Result, error) { return want, nil })
+	res, err = runCall("RebalancePull", func() error { return nil }, start, func() (jrpc2.Result, error) { return want, nil }, halt)
 	if err != nil || res != want || listRuns("")[0].Status != "done" || listRuns("")[0].Result != want {
 		t.Fatalf("no panic: the run's own result: %v %v %+v", res, err, listRuns(""))
 	}
 	_, err = runCall("RebalancePull", func() error { return nil }, start,
-		func() (jrpc2.Result, error) { return nil, errors.New("short") })
+		func() (jrpc2.Result, error) { return nil, errors.New("short") }, halt)
 	if err == nil || err.Error() != "short" || listRuns("")[0].Status != "failed" || listRuns("")[0].Error != "short" {
 		t.Fatalf("the run's own error: %v %+v", err, listRuns(""))
+	}
+	if halted != 1 {
+		t.Fatalf("nothing halted without a panic: %d", halted)
 	}
 }

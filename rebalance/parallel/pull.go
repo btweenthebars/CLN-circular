@@ -64,7 +64,7 @@ func (r *RebalancePull) Call() (jrpc2.Result, error) {
 	}, func() (jrpc2.Result, error) {
 		r.FireCandidates()
 		return r.WaitForResult()
-	})
+	}, func() { r.halt.Store(true) })
 }
 
 // prepare reads the parameters and finds the candidates, in the order a run

@@ -15,6 +15,6 @@ import (
 func Recover(method string, err *error) {
 	if p := recover(); p != nil {
 		fmt.Fprintf(os.Stderr, "%s panicked: %v\n%s", method, p, debug.Stack())
-		*err = fmt.Errorf("%s: internal error (%v); nothing more was done - see the log", method, p)
+		*err = fmt.Errorf("%s: internal error (%v): the call stopped there (what it had paid stands) - see the log", method, p)
 	}
 }

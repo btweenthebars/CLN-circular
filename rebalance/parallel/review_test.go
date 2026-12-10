@@ -82,6 +82,8 @@ func TestAmountsThatWouldWrapAround(t *testing.T) {
 
 	_, err := (&RebalanceQuote{OutScid: "1x1x1", InScid: "2x1x1", Amount: wraps}).quotePair(nil)
 	assert.ErrorContains(t, err, "amount over")
+	_, err = (&RebalanceQuote{OutScid: "1x1x1", InScid: "2x1x1", MaxHops: 21}).quotePair(nil)
+	assert.ErrorContains(t, err, "maxhops 21: at most 20", "the pair quote: like pull, push and circular")
 
 	a = &AbstractRebalance{}
 	a.Init(400000, 100, 100000, 0, 4, 1, 0)

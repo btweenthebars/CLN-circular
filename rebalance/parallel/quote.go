@@ -175,6 +175,9 @@ func (q *RebalanceQuote) quotePair(n *node.Node) (*Quote, error) {
 	if err := util.CheckAmount("amount", amount); err != nil {
 		return nil, err
 	}
+	if err := rebalance2.CheckMaxHops(q.MaxHops); err != nil { // like pull, push and circular
+		return nil, err
+	}
 	out, err := n.GetOutgoingChannelFromScid(q.OutScid)
 	if err != nil {
 		return nil, err

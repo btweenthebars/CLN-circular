@@ -132,3 +132,30 @@ func TestALongRouteIsLookedForAgainWithFewerChannels(t *testing.T) {
 		assert.Equal(t, int64(graph.SHORT_HOPS-1+1+2), graph.Searches.Load()-before, "6 and 7 found none: maxhops's route, not searched again")
 	}
 }
+
+// review of 304fc19: two ways to 02m tie on hops and fee, the one through
+// 02x1 with a delay that runs past MAX_ROUTE_DELAY one hop later. The tie
+// was settled by map order, so about half the searches kept the long delay
+// and found no route (and a search at a lower hop limit could find what one
+// at maxhops missed). It goes to the shorter delay: found every time.
+func TestATieGoesToTheShorterDelay(t *testing.T) {
+	g := graph.NewGraph()
+	out := addChannel(g, "1x1x1", self, outP, 0)
+	in := addChannel(g, "9x1x1", inP, self, 0)
+	addChannel(g, "2x1x1", outP, "02m", 0)
+	addChannel(g, "3x1x1", "02m", "02x1", 0)
+	addChannel(g, "4x1x1", "02x1", inP, 0).Delay = 1830 // 144 + 10 + 1830 + 10 + 10 = 2004 at outP
+	addChannel(g, "5x1x1", "02m", "02x2", 0)
+	addChannel(g, "6x1x1", "02x2", inP, 0)
+	maxFee := graph.MaxFeeForPPM(100000000, 500)
+	for i := 0; i < 40; i++ {
+		for _, maxHops := range []int{5, 8} {
+			route, err := g.GetCircularRoute(out, in, 100000000, map[string]bool{}, maxHops, maxFee)
+			if !assert.NoError(t, err, "try %d, maxhops %d", i, maxHops) {
+				return
+			}
+			assert.Equal(t, "02x2", route.Hops[3].Source, "through the short delay")
+			assert.LessOrEqual(t, route.Hops[0].Delay, uint(graph.MAX_ROUTE_DELAY))
+		}
+	}
+}

@@ -6,10 +6,12 @@ import (
 	"time"
 )
 
-func TestTimedOutProbesAreForgottenAfterADay(t *testing.T) {
+// Kept past what a stuck HTLC can be held (2000 blocks, ~14 days), then
+// forgotten (a failure that never came).
+func TestTimedOutProbesAreForgottenAfterTwoWeeks(t *testing.T) {
 	now := time.Now()
-	timedOutProbes.Store("old", now.Add(-25*time.Hour))
-	timedOutProbes.Store("new", now.Add(-time.Hour))
+	timedOutProbes.Store("old", now.Add(-16*24*time.Hour))
+	timedOutProbes.Store("new", now.Add(-13*24*time.Hour))
 	timedOutProbes.Store("legacy", true)
 	forgetOldTimedOut(now)
 	_, old := timedOutProbes.Load("old")

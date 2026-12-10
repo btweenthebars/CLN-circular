@@ -2,6 +2,7 @@ package parallel
 
 import (
 	"circular/util"
+	"fmt"
 	"sync"
 	"time"
 
@@ -85,11 +86,17 @@ func endRun(r *Run, res jrpc2.Result, err error) {
 // (endRun). A panic becomes the call's error (util.Recover), and a run it
 // cut short ends as failed: otherwise it would stay "running" in
 // circular-results, and every measure would wait for it until a restart.
+// Its splits out are halted first (they stop before their next payment;
+// one paying now may still finish): they would go on paying with nothing
+// to count it. They are not waited for: the panic may have left the run's
+// own count of them half done.
 func runCall(method string, prepare func() error, start func() *Run,
-	run func() (jrpc2.Result, error)) (res jrpc2.Result, err error) {
+	run func() (jrpc2.Result, error), halt func()) (res jrpc2.Result, err error) {
 	var cur *Run
 	defer func() { // deferred first: runs after util.Recover has set err
 		if cur != nil {
+			halt()
+			err = fmt.Errorf("%w; its splits out were halted before their next payment", err)
 			endRun(cur, nil, err)
 		}
 	}()

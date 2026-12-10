@@ -22,10 +22,12 @@ const (
 // timedOutProbes are the probes still in flight when SendProbe stopped
 // waiting (hash -> when): their records are deleted when they fail
 // (OnPaymentFailure). One whose failure never came (a notification missed)
-// is forgotten after TIMED_OUT_KEEP.
+// is forgotten after TIMED_OUT_KEEP: longer than a stuck HTLC can be held
+// (MAX_ROUTE_DELAY, 2000 blocks: about 14 days), which is how one that
+// waited out the 30 s usually fails.
 var timedOutProbes sync.Map
 
-const TIMED_OUT_KEEP = 24 * time.Hour
+const TIMED_OUT_KEEP = 15 * 24 * time.Hour
 
 // forgetOldTimedOut drops timed-out probes older than TIMED_OUT_KEEP.
 func forgetOldTimedOut(now time.Time) {
