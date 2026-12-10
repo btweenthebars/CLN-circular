@@ -168,6 +168,13 @@ func (q *RebalanceQuote) quotePair(n *node.Node) (*Quote, error) {
 	if q.OutScid == q.InScid {
 		return nil, util.ErrSameScid
 	}
+	amount := util.Msat(q.Amount)
+	if amount == 0 {
+		amount = rebalance2.DEFAULT_AMOUNT
+	}
+	if err := util.CheckAmount("amount", amount); err != nil {
+		return nil, err
+	}
 	out, err := n.GetOutgoingChannelFromScid(q.OutScid)
 	if err != nil {
 		return nil, err
@@ -175,10 +182,6 @@ func (q *RebalanceQuote) quotePair(n *node.Node) (*Quote, error) {
 	in, err := n.GetIncomingChannelFromScid(q.InScid)
 	if err != nil {
 		return nil, err
-	}
-	amount := q.Amount * 1000
-	if amount == 0 {
-		amount = rebalance2.DEFAULT_AMOUNT
 	}
 	maxPPM, maxHops := q.MaxPPM, q.MaxHops
 	if maxPPM == 0 {

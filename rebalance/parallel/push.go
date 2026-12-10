@@ -210,6 +210,9 @@ func (r *RebalancePush) validateParameters() error {
 	if err := checkTimes(int(r.MaxTime), int(r.RetryEvery)); err != nil {
 		return err
 	}
+	if err := util.CheckAmount("filluptoamount", r.FillUpToAmount); err != nil {
+		return err
+	}
 	if r.FillUpToPercent > 1 || r.FillUpToPercent < 0 {
 		return util.ErrDepleteUpToPercentInvalid
 	}
@@ -228,7 +231,7 @@ func (r *RebalancePush) setDefaults() {
 	}
 
 	// convert to msat
-	r.FillUpToAmount *= 1000
+	r.FillUpToAmount = util.Msat(r.FillUpToAmount)
 }
 
 func (r *RebalancePush) GetCandidateDirection(id string) string {

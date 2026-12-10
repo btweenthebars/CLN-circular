@@ -190,6 +190,9 @@ func (r *Rebalance) Setup() error {
 		return err
 	}
 	r.setDefaults()
+	if err := util.CheckAmount("amount", r.Amount); err != nil {
+		return err
+	}
 
 	if err := r.Node.AvoidListError(); err != nil {
 		return err // what the user listed could not be avoided

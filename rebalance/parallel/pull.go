@@ -210,7 +210,7 @@ func (r *RebalancePull) setDefaults() {
 	}
 
 	// convert to msat
-	r.DepleteUpToAmount *= 1000
+	r.DepleteUpToAmount = util.Msat(r.DepleteUpToAmount)
 }
 
 func (r *RebalancePull) validateParameters() error {
@@ -218,6 +218,9 @@ func (r *RebalancePull) validateParameters() error {
 		return err
 	}
 	if err := checkTimes(int(r.MaxTime), int(r.RetryEvery)); err != nil {
+		return err
+	}
+	if err := util.CheckAmount("depleteuptoamount", r.DepleteUpToAmount); err != nil {
 		return err
 	}
 	if r.DepleteUpToPercent > 1 || r.DepleteUpToPercent < 0 {

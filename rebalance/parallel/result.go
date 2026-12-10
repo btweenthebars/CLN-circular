@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"circular/graph"
 	"circular/rebalance"
+	"circular/util"
 	"encoding/json"
 	"fmt"
 	"github.com/elementsproject/glightning/glightning"
@@ -1237,7 +1238,7 @@ func (r *AbstractRebalance) setStepping(step, cap, probe int) error {
 	}
 	r.stepPPM, r.capPPM = uint64(step), uint64(cap)
 	if probe > 0 {
-		r.probeMsat = uint64(probe) * 1000
+		r.probeMsat = util.Msat(uint64(probe)) // probeSize keeps it to what is left
 	}
 	if r.retryEvery <= 0 {
 		r.setRetryEvery(int(DEFAULT_STEP_RETRY_EVERY / time.Second))

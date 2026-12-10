@@ -4,6 +4,7 @@ import (
 	"circular/graph"
 	"circular/util"
 	"github.com/stretchr/testify/assert"
+	"math"
 	"testing"
 )
 
@@ -57,4 +58,13 @@ func TestTheSameChannelInAndOut(t *testing.T) {
 	res, err := (&RebalanceByScid{OutScid: "1x1x1", InScid: "1x1x1"}).Call()
 	assert.Nil(t, res)
 	assert.ErrorIs(t, err, util.ErrSameScid)
+}
+
+// An amount that × 1000 would wrap around (to 384 msat here) is refused, not
+// run as a small one.
+func TestAnAmountThatWouldWrapAround(t *testing.T) {
+	n, out, in := shortRoute()
+	r := rebalanceOn(n, out, in, 0)
+	r.Amount = math.MaxUint64/1000 + 1
+	assert.ErrorContains(t, r.Setup(), "amount over 2100000000000000 sat")
 }

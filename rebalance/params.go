@@ -111,8 +111,8 @@ func (r *Rebalance) validateLiquidityParameters(out, in *graph.Channel) error {
 }
 
 func (r *Rebalance) setDefaults() {
-	//convert to msatoshi
-	r.Amount *= 1000
+	//convert to msatoshi (one that would wrap around becomes the largest: Setup refuses it)
+	r.Amount = util.Msat(r.Amount)
 	if r.Amount == 0 {
 		r.Amount = DEFAULT_AMOUNT
 		r.Node.Logln(glightning.Debug, "amount not provided, using default value", r.Amount)

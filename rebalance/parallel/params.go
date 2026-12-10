@@ -13,9 +13,9 @@ const (
 	DEFAULT_SPLITS       = 4
 	DEFAULT_SPLIT_AMOUNT = 100000
 
-	MAX_SPLITS       = 100                   // splits in flight at once
-	MAX_AMOUNT_SAT   = 2_100_000_000_000_000 // all the bitcoin there is: amount × 1000 can't overflow
-	MAX_MAXTIME_S    = 30 * 24 * 3600        // a month: time.Duration overflows far above it
+	MAX_SPLITS       = 100                 // splits in flight at once
+	MAX_AMOUNT_SAT   = util.MAX_AMOUNT_SAT // all the bitcoin there is
+	MAX_MAXTIME_S    = 30 * 24 * 3600      // a month: time.Duration overflows far above it
 	MAX_RETRYEVERY_S = 24 * 3600
 )
 
@@ -59,10 +59,11 @@ func (r *AbstractRebalance) setGenericDefaults() {
 	r.AmountRebalanced = 0
 	r.InFlightAmount = 0
 
-	// convert to msat
-	r.amount *= 1000
-	r.splitAmount *= 1000
-	r.minSplit *= 1000
+	// convert to msat; one that would wrap around becomes the largest,
+	// which validateGenericParameters refuses
+	r.amount = util.Msat(r.amount)
+	r.splitAmount = util.Msat(r.splitAmount)
+	r.minSplit = util.Msat(r.minSplit)
 }
 
 func (r *AbstractRebalance) validateGenericParameters() error {
@@ -72,8 +73,13 @@ func (r *AbstractRebalance) validateGenericParameters() error {
 	if err := rebalance.CheckMaxHops(r.maxHops); err != nil {
 		return err
 	}
-	if r.amount/1000 > MAX_AMOUNT_SAT || r.splitAmount/1000 > MAX_AMOUNT_SAT {
-		return fmt.Errorf("amount / splitamount over %d sat", uint64(MAX_AMOUNT_SAT))
+	for _, a := range []struct {
+		name string
+		msat uint64
+	}{{"amount", r.amount}, {"splitamount", r.splitAmount}} { // minsplit: at most splitamount
+		if err := util.CheckAmount(a.name, a.msat); err != nil {
+			return err
+		}
 	}
 	if r.amount < r.splitAmount {
 		return util.ErrAmountLessThanSplitAmount
