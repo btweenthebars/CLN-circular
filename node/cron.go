@@ -7,6 +7,7 @@ import (
 	"github.com/elementsproject/glightning/glightning"
 	"github.com/robfig/cron/v3"
 	"log"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -16,11 +17,21 @@ const (
 	LIQUIDITY_REFRESH_INTERVAL = 10 // minutes
 )
 
+// newCron: a job that is still running when it is due again is skipped, not
+// run twice at once (two peer or graph refreshes could finish out of order).
+// A job that panics is logged to stderr (lightningd's log) and runs again
+// when due: without Recover the panic would end the plugin. Recover goes
+// inside SkipIfStillRunning (the chain's first is the outermost), which
+// gives its slot back only when the job returns: outside, one panic would
+// skip that job for good. (cron's default logger writes to stdout, which is
+// lightningd's JSON-RPC.)
+func newCron() *cron.Cron {
+	panics := cron.PrintfLogger(log.New(os.Stderr, "circular cron job: ", log.LstdFlags))
+	return cron.New(cron.WithChain(cron.SkipIfStillRunning(cron.DiscardLogger), cron.Recover(panics)))
+}
+
 func (n *Node) setupCronJobs(options map[string]glightning.Option) {
-	// A job that is still running when it is due again is skipped, not run
-	// twice at once: two peer or graph refreshes could finish out of order.
-	// (The default logger writes to stdout, which is lightningd's JSON-RPC.)
-	c := cron.New(cron.WithChain(cron.SkipIfStillRunning(cron.DiscardLogger)))
+	c := newCron()
 
 	// every 10 minutes by default, refresh the information gathered via gossip
 	addCronJob(c, strconv.Itoa(options["circular-graph-refresh"].GetValue().(int))+"m", func() {

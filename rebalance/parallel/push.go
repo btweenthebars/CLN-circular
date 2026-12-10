@@ -56,17 +56,15 @@ func (r *RebalancePush) New() interface{} {
 	return &RebalancePush{}
 }
 
-func (r *RebalancePush) Call() (res jrpc2.Result, err error) {
-	defer util.Recover("RebalancePush", &err)
-	if err := r.prepare(); err != nil {
-		return nil, err
-	}
-	run := startRun("push", r.OutScid, r.Amount, r.MaxPPM)
-	probeOnlyRun(run, r.ProbeOnly)
-	r.FireCandidates()
-	out, werr := r.WaitForResult()
-	endRun(run, out, werr)
-	return out, werr
+func (r *RebalancePush) Call() (jrpc2.Result, error) {
+	return runCall("RebalancePush", r.prepare, func() *Run {
+		run := startRun("push", r.OutScid, r.Amount, r.MaxPPM)
+		probeOnlyRun(run, r.ProbeOnly)
+		return run
+	}, func() (jrpc2.Result, error) {
+		r.FireCandidates()
+		return r.WaitForResult()
+	})
 }
 
 // prepare reads the parameters and finds the candidates, in the order a run

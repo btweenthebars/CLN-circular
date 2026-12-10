@@ -80,6 +80,30 @@ func endRun(r *Run, res jrpc2.Result, err error) {
 	runs.list = kept
 }
 
+// runCall is a pull's or push's Call: prepare (the parameters, the
+// candidates), then the run, noted from start (startRun) to its result
+// (endRun). A panic becomes the call's error (util.Recover), and a run it
+// cut short ends as failed: otherwise it would stay "running" in
+// circular-results, and every measure would wait for it until a restart.
+func runCall(method string, prepare func() error, start func() *Run,
+	run func() (jrpc2.Result, error)) (res jrpc2.Result, err error) {
+	var cur *Run
+	defer func() { // deferred first: runs after util.Recover has set err
+		if cur != nil {
+			endRun(cur, nil, err)
+		}
+	}()
+	defer util.Recover(method, &err)
+	if err := prepare(); err != nil {
+		return nil, err
+	}
+	cur = start()
+	out, werr := run()
+	endRun(cur, out, werr)
+	cur = nil
+	return out, werr
+}
+
 // ResultsCmd is circular-results: the runs circular knows, newest first;
 // target: only that channel's.
 type ResultsCmd struct {
