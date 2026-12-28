@@ -436,8 +436,9 @@ func (r *AbstractRebalance) splitName(result *rebalance.Result) string {
 //     candidate's own channel or along the route; not on the target channel,
 //     and not for a reason on neither, such as circular-stop or a timeout.
 //     A first visit that ran out of attempts waits for its second (toPool),
-//     and the two count as one split: recorded once the second settles it,
-//     or at the end of the round (settlePool).
+//     and the two count as one split, judged by how the second ended; with
+//     no second visit, the first's failure is recorded at the end of the
+//     round (settlePool).
 //   - A failure due to a policy just read again and found changed (RetryNow)
 //     gives the candidate another try, once per run, counted against nobody.
 //     A second one is judged like any other failure.
@@ -461,6 +462,10 @@ func (r *AbstractRebalance) judgeCandidate(result *rebalance.Result) {
 	if result.Candidate == "" {
 		return
 	}
+	// a candidate whose first visit waits to be recorded is on its second:
+	// how that ends decides, below, as for a split that made all its
+	// attempts at once
+	delete(r.pendingFail, result.Candidate)
 	if result.Status == "success" {
 		if r.probeOnly {
 			// it carried a probe: no amount moved, no fee paid
@@ -468,8 +473,6 @@ func (r *AbstractRebalance) judgeCandidate(result *rebalance.Result) {
 		} else {
 			r.Node.RecordCandidate(result.Candidate, true, result.AmountMsat, result.Fee)
 		}
-		// a second visit that succeeds: with its first, one split that did
-		delete(r.pendingFail, result.Candidate)
 		r.targetRechecked = false
 		r.refusedAlone = ""
 		r.targetSucceeded(result.Candidate)
@@ -495,10 +498,8 @@ func (r *AbstractRebalance) judgeCandidate(result *rebalance.Result) {
 	switch result.FailedAt {
 	case r.candidateSide, rebalance.SideRoute:
 		if r.toPool(result) {
-			break // recorded once its second visit settles it (settlePool)
+			break // recorded once its second visit settles it, or by settlePool
 		}
-		// a second visit's failure, with its first: one failed split
-		delete(r.pendingFail, result.Candidate)
 		r.recordFailure(result.Candidate)
 	case rebalance.SideNone:
 		// neither channel's fault

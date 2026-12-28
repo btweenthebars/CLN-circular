@@ -23,19 +23,24 @@ import (
 //     failed along the route: Result.OutOfAttempts), waits in the pool
 //     instead of being dropped. One that failed in any other way (no route
 //     left, its own channel or peer, the target) goes as before.
-//   - Second pass: once the queue is empty, the pool's candidates come back:
-//     first those whose routes carried something this round, then those
-//     whose payments got closest to arriving (Result.HopsLeft, fewest
-//     first), each group in the order the first pass tried them. Their
-//     splits make the attempts the first pass left them (attempts -
+//   - Second pass: each time the queue is empty, the most promising
+//     candidate of the pool comes back: one whose routes carried something
+//     this round first, then the one whose payments got closest to arriving
+//     (Result.HopsLeft, fewest first), then the first the first pass tried.
+//     One at a time, so that a first visit still in flight when the pool
+//     started coming back competes with those waiting when it joins them.
+//     Its splits make the attempts the first pass left it (attempts -
 //     firstattempts); one that fails then is dropped.
 //
 // A candidate whose split succeeds goes back to the front of the queue, as
 // before, and keeps its pass. The run's limits (maxfailstreak, maxtime,
 // maxfee) still end it in either pass. A candidate's failed first visit and
 // its second one count as one split in its record (Node.RecordCandidate),
-// as when it made all its attempts at once: the failure is recorded when the
-// second visit fails, or at the end of the round if there was none.
+// as when it made all its attempts at once, judged by how the second ended:
+// a failure on its channel or the route records the failure, a success the
+// success, and a split that ended for another reason (the target, a timeout,
+// the run's stop) nothing. With no second visit by the end of the round,
+// the first visit's failure is recorded then.
 // firstattempts=-1, or one of at least attempts, makes one pass, as before.
 
 // DEFAULT_FIRST_ATTEMPTS is firstattempts when the call gives none.
@@ -141,14 +146,13 @@ func (r *AbstractRebalance) toPool(result *rebalance2.Result) bool {
 	return true
 }
 
-// promotePool puts the pool's candidates in the queue for their second
-// visit, the most promising first, and says whether there were any.
+// promotePool puts the pool's most promising candidate in the queue for its
+// second visit, and says whether there was one.
 func (r *AbstractRebalance) promotePool() bool {
 	if len(r.pool) == 0 {
 		return false
 	}
 	pool := r.pool
-	r.pool = nil
 	sort.SliceStable(pool, func(i, j int) bool {
 		a, b := pool[i], pool[j]
 		if a.carried != b.carried {
@@ -160,16 +164,17 @@ func (r *AbstractRebalance) promotePool() bool {
 		}
 		return a.order < b.order
 	})
+	best := pool[0]
+	r.pool = pool[1:]
 	if r.secondPass == nil {
 		r.secondPass = map[string]bool{}
 	}
+	r.secondPass[best.id] = true
 	r.QueueLock.Lock()
-	for _, p := range pool {
-		r.secondPass[p.id] = true
-		r.Candidates.PushBack(r.launched[p.id])
-	}
+	r.Candidates.PushBack(r.launched[best.id])
 	r.QueueLock.Unlock()
-	r.Node.Logf(glightning.Debug, "second pass: %d candidates get the rest of their attempts", len(pool))
+	r.Node.Logf(glightning.Debug, "second pass: candidate %s gets the rest of its attempts (%d more waiting)",
+		best.id, len(r.pool))
 	return true
 }
 

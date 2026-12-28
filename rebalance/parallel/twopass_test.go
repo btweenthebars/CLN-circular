@@ -16,13 +16,16 @@ import (
 )
 
 // visitOutcome is how a split over a candidate ends: success delivers the
-// split, otherwise it fails where side says (SideRoute if unset), having
-// run out of attempts or not, with hopsLeft.
+// split, otherwise it fails where side says (SideRoute if unset; none: on
+// neither side, as a timeout), having run out of attempts or not, with
+// hopsLeft; halted: the run's stop ended it. Its result comes after delay.
 type visitOutcome struct {
 	success       bool
 	outOfAttempts bool
 	hopsLeft      int
 	side          rebalance.Side
+	none, halted  bool
+	delay         time.Duration
 }
 
 // passSplits fires splits whose outcome, for the n-th split (from 1) over
@@ -65,10 +68,16 @@ func (p *passSplits) Fire(candidate *graph.Channel, amount uint64) {
 		if o.side != rebalance.SideNone {
 			result.FailedAt = o.side
 		}
+		if o.none || o.halted {
+			result.FailedAt, result.Halted = rebalance.SideNone, o.halted
+		}
 		result.Attempts = uint64(attempts)
 	}
 	result.Requested, result.Candidate = amount, candidateId(candidate)
-	go func() { p.RebalanceResultChan <- result }()
+	go func() {
+		time.Sleep(o.delay)
+		p.RebalanceResultChan <- result
+	}()
 }
 
 // twoPass is a run over candidates numbered 1 to n, one split at a time,
@@ -433,4 +442,91 @@ func TestABreadthFirstRunFindsTheWayThatWorks(t *testing.T) {
 	for id := range r.launched {
 		assert.Equal(t, uint64(1), r.Node.CandidateRecord(id).Failures, "one failed split each: %s", id)
 	}
+}
+
+// A first visit still out when the pool started coming back joins those
+// waiting on equal terms: one that carried something comes back next, not
+// after all those that were waiting (review of 3b345cc).
+func TestALateFirstVisitCompetes(t *testing.T) {
+	const ms = time.Millisecond
+	p := twoPass(t, 4, 100, 10, func(c, n int) visitOutcome {
+		switch {
+		case c == 1 && n == 1:
+			return visitOutcome{success: true, delay: 300 * ms} // back while 3 is on its second visit
+		case c == 1 && n == 2:
+			return short(1)
+		case n == 1:
+			return short(3)
+		}
+		return visitOutcome{outOfAttempts: true, hopsLeft: 3, delay: 200 * ms}
+	})
+	p.splits, p.amount = 2, 1000000000
+	res := p.run(t)
+	assert.Equal(t, []string{"1:10", "2:10", "3:10", "4:10", "2:90", "3:90", "1:10", "1:90", "4:90"}, p.fired,
+		"1 carried a split and came closest: before 4, which was waiting")
+	assert.Equal(t, 4, res.SecondVisits)
+}
+
+// A second visit that ends for a reason that is neither the candidate's nor
+// the route's (a timeout, the run's stop, the target) records nothing, as
+// one pass's split would not: the pair is judged by how the second ended.
+func TestASecondVisitEndedOtherwiseRecordsNothing(t *testing.T) {
+	for _, second := range []visitOutcome{{none: true}, {halted: true}, {side: rebalance.SideIn}} {
+		p := twoPass(t, 1, 30, 10, func(c, n int) visitOutcome {
+			if n == 1 {
+				return short(2)
+			}
+			return second
+		})
+		p.run(t)
+		assert.Equal(t, []string{"1:10", "1:20"}, p.fired, "%+v", second)
+		assert.Zero(t, p.record(1).Failures, "%+v", second)
+		assert.Empty(t, p.pendingFail)
+
+		one := twoPass(t, 1, 30, -1, func(c, n int) visitOutcome { return second })
+		one.run(t)
+		assert.Zero(t, one.record(1).Failures, "as in one pass: %+v", second)
+	}
+	// a timeout on the first visit: neither dropped as failing nor kept
+	p := twoPass(t, 2, 30, 10, func(c, n int) visitOutcome {
+		if c == 1 {
+			return visitOutcome{none: true, outOfAttempts: true}
+		}
+		return short(2)
+	})
+	res := p.run(t)
+	assert.Equal(t, []string{"1:10", "2:10", "2:20"}, p.fired, "no second visit for 1")
+	assert.Zero(t, p.record(1).Failures)
+	assert.Equal(t, uint64(1), p.record(2).Failures)
+	assert.Equal(t, 1, res.SecondVisits)
+}
+
+// A probe-only run's candidate whose routes carried is never recorded as
+// failing, also when its first visit waited for a second that did not come.
+func TestAProbeOnlyCandidateThatCarriedWaitsUnrecorded(t *testing.T) {
+	p := twoPass(t, 2, 100, 10, func(c, n int) visitOutcome { return short(2) })
+	p.maxFailStreak = 20 // the run ends before any second visit
+	p.probeOnly = true
+	p.probeCarried = map[string]uint64{candidateId(p.cand(1)): 50000000}
+	p.run(t)
+	assert.Equal(t, []string{"1:10", "2:10"}, p.fired)
+	assert.Zero(t, p.record(1).Failures, "it carried")
+	assert.Equal(t, uint64(1), p.record(2).Failures)
+}
+
+// circular-push: the candidate is the in channel. A failure there is its
+// own, and drops it; the route's comes back.
+func TestTwoPassesInAPush(t *testing.T) {
+	p := twoPass(t, 2, 40, 10, func(c, n int) visitOutcome {
+		if c == 1 {
+			return visitOutcome{outOfAttempts: true, side: rebalance.SideIn}
+		}
+		return short(2)
+	})
+	p.candidateSide = rebalance.SideIn
+	res := p.run(t)
+	assert.Equal(t, []string{"1:10", "2:10", "2:30"}, p.fired)
+	assert.Equal(t, uint64(1), p.record(1).Failures, "its own channel: at once")
+	assert.Equal(t, uint64(1), p.record(2).Failures)
+	assert.Equal(t, 1, res.SecondVisits)
 }
