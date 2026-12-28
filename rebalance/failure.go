@@ -96,6 +96,9 @@ func (r *Rebalance) learnFromFailure(route *graph.Route, failure *glightning.Pay
 	hop := route.Hops[k]
 	id := channelId(hop.Channel)
 	inChannel := k == len(route.Hops)-1 // the in-peer's channel to us
+	if left := len(route.Hops) - k; r.hopsLeft == 0 || left < r.hopsLeft {
+		r.hopsLeft = left // how close the run's payments came (Result.HopsLeft)
+	}
 	if !inChannel {
 		// for the run's worst nodes: a failure on our in channel is about
 		// our channel, not the node

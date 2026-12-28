@@ -207,6 +207,22 @@ type AbstractRebalance struct {
 	// that put nodes on it
 	softAvoid  *rebalance2.SoftAvoid
 	softScores map[string]float64
+	// Two passes (see twopass.go). firstAttempts (0: one pass) is how many
+	// payments a candidate's first visit makes. For the round: pool holds
+	// the candidates waiting for their second visit, secondPass those that
+	// had it, secondFired those fired for it, order when each was first
+	// fired, carried those whose routes carried something, and pendingFail
+	// those whose failed first visit is not recorded yet. For the run: tried
+	// holds the candidates fired, and secondVisits counts the second visits.
+	firstAttempts int
+	pool          []*pooled
+	secondPass    map[string]bool
+	secondFired   map[string]bool
+	order         map[string]int
+	carried       map[string]bool
+	pendingFail   map[string]bool
+	tried         map[string]bool
+	secondVisits  int
 	RebalanceMethods
 }
 
@@ -255,7 +271,7 @@ func (r *AbstractRebalance) launch(out, in, candidate *graph.Channel, amount uin
 		in = fresh
 	}
 	rebalance := r.newSplit(out, in, candidate, amount)
-	r.Node.Logln(glightning.Debug, "Firing candidate: ", key, " for ", amount/1000, " sats, attempts: ", r.attempts, ", maxppm: ", rebalance.MaxPPM)
+	r.Node.Logln(glightning.Debug, "Firing candidate: ", key, " for ", amount/1000, " sats, attempts: ", rebalance.Attempts, ", maxppm: ", rebalance.MaxPPM)
 
 	go func() {
 		result := rebalance2.NewResult("failure", amount/1000, out.Destination, in.Source)
@@ -283,11 +299,7 @@ func (r *AbstractRebalance) newSplit(out, in, candidate *graph.Channel, amount u
 	if e.most > r.roundMost {
 		r.roundMost = e.most
 	}
-	attempts := r.attempts
-	if p := r.probeFailStreak; r.stepProbe && p > 0 && p < attempts {
-		attempts = p // a probe split makes no more payments than its round may fail in a row
-	}
-	rebalance := rebalance2.NewRebalance(out, in, amount, limit, attempts, r.maxHops)
+	rebalance := rebalance2.NewRebalance(out, in, amount, limit, r.splitAttempts(candidate), r.maxHops)
 	if r.feeRatio > 0 && limit < r.maxPPM {
 		rebalance.RunMaxPPM = r.maxPPM
 		rebalance.LimitWhy = e.why(r.feeRatio)

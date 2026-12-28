@@ -90,6 +90,9 @@ func (r *AbstractRebalance) GetNextCandidate() (*graph.Channel, error) {
 		r.QueueLock.Lock()
 		if r.Candidates.Len() == 0 {
 			r.QueueLock.Unlock()
+			if r.promotePool() {
+				continue // the first pass is over: the second visits
+			}
 			break
 		}
 		candidate = r.Candidates.PopFront()
@@ -168,6 +171,7 @@ func (r *AbstractRebalance) FireCandidates() {
 		// which split this is, to tell what the target's limit was when it
 		// was fired
 		r.noteFired(candidate)
+		r.visit(candidate)
 		r.heldByStop = false
 		r.reserveFee(amount)
 		r.Fire(candidate, amount)

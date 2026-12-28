@@ -45,6 +45,7 @@ type RebalancePush struct {
 	SoftAvoid       util.Keys  `json:"softavoid,omitempty"`       // nodes (or channels) its routes leave out at first, let back when a split finds no route without them or after softavoidstreak failed payments in a row
 	SoftAvoidScore  util.Float `json:"softavoidscore,omitempty"`  // also soft-avoid the nodes circular-nodes scores at least this (0: none)
 	SoftAvoidStreak util.Int   `json:"softavoidstreak,omitempty"` // failed payments in a row that let the soft-avoided nodes back for the rest of the run (default 60; -1 never)
+	FirstAttempts   util.Int   `json:"firstattempts,omitempty"`   // payments a candidate's first visit makes (default 10): every candidate gets one before any gets the rest of its attempts; -1: one pass, all at once
 	AbstractRebalance
 }
 
@@ -96,6 +97,7 @@ func (r *RebalancePush) prepare() error {
 	}
 	r.setMaxIdleRounds(int(r.MaxIdleRounds))
 	r.setProbeFailStreak(int(r.ProbeFailStreak))
+	r.setFirstAttempts(int(r.FirstAttempts))
 	if err := r.setProbeOnly(r.ProbeOnly); err != nil {
 		return err
 	}

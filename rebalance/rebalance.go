@@ -110,6 +110,8 @@ type Rebalance struct {
 	// the middle of their route, neither our out-peer nor our in-peer
 	// (Result.MiddleFailures)
 	midFailures int
+	// hopsLeft is Result.HopsLeft for this run's payments so far
+	hopsLeft int
 }
 
 // errOwnLimit marks the in-peer charging more than a split's own feeratio
@@ -224,7 +226,7 @@ func (r *Rebalance) Run() *Result {
 	defer func() { r.Amount = requested }()
 	r.nodeFailures = map[string]int{}
 	r.failedAt = map[string]int{}
-	r.payments, r.midFailures = 0, 0
+	r.payments, r.midFailures, r.hopsLeft = 0, 0, 0
 
 	r.excludeMeanwhile(exclude)
 	// a route that worked before needs no search
@@ -316,7 +318,12 @@ func (r *Rebalance) Run() *Result {
 	failure := NewResult("failure", r.Amount/1000, r.OutChannel.Destination, r.InChannel.Source)
 	failure.Attempts = uint64(r.payments)
 	failure.FailedNodes, failure.MiddleFailures = r.failedAt, r.midFailures
+	failure.HopsLeft = r.hopsLeft
 	failure.FailedAt, failure.Retry = failureSide(lastErr)
+	// every other way out of the loop above breaks on an error that is not a
+	// temporary failure (which is always along the route): this one ran out
+	// of attempts
+	failure.OutOfAttempts = errors.Is(lastErr, util.ErrTemporaryFailure)
 	failure.Precheck = isPrecheck(lastErr)
 	failure.Halted = errors.Is(lastErr, errRunStopped)
 	var tooExpensive util.ErrRouteTooExpensive

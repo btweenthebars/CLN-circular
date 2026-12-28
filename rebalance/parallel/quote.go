@@ -71,6 +71,8 @@ type RebalanceQuote struct {
 	SoftAvoid       util.Keys  `json:"softavoid,omitempty"`
 	SoftAvoidScore  util.Float `json:"softavoidscore,omitempty"`
 	SoftAvoidStreak util.Int   `json:"softavoidstreak,omitempty"`
+	// FirstAttempts is accepted, like maxfailstreak
+	FirstAttempts util.Int `json:"firstattempts,omitempty"`
 }
 
 const (
@@ -149,7 +151,8 @@ func (q *RebalanceQuote) pull() *RebalancePull {
 		DepleteUpToPercent: q.DepleteUpToPercent, DepleteUpToAmount: q.DepleteUpToAmount,
 		Attempts: q.Attempts, MaxHops: q.MaxHops, MaxNodeFails: q.MaxNodeFails, RiskPPM: q.RiskPPM, FeeRatio: q.FeeRatio,
 		Avoid: q.Avoid, MaxRunNodeFails: q.MaxRunNodeFails,
-		SoftAvoid: q.SoftAvoid, SoftAvoidScore: q.SoftAvoidScore, SoftAvoidStreak: q.SoftAvoidStreak}
+		SoftAvoid: q.SoftAvoid, SoftAvoidScore: q.SoftAvoidScore, SoftAvoidStreak: q.SoftAvoidStreak,
+		FirstAttempts: q.FirstAttempts}
 }
 
 // push is the circular-push the quote is of.
@@ -159,7 +162,8 @@ func (q *RebalanceQuote) push() *RebalancePush {
 		FillUpToPercent: q.FillUpToPercent, FillUpToAmount: q.FillUpToAmount,
 		Attempts: q.Attempts, MaxHops: q.MaxHops, MaxNodeFails: q.MaxNodeFails, RiskPPM: q.RiskPPM, FeeRatio: q.FeeRatio,
 		Avoid: q.Avoid, MaxRunNodeFails: q.MaxRunNodeFails,
-		SoftAvoid: q.SoftAvoid, SoftAvoidScore: q.SoftAvoidScore, SoftAvoidStreak: q.SoftAvoidStreak}
+		SoftAvoid: q.SoftAvoid, SoftAvoidScore: q.SoftAvoidScore, SoftAvoidStreak: q.SoftAvoidStreak,
+		FirstAttempts: q.FirstAttempts}
 }
 
 // quotePair quotes one rebalance from OutScid to InScid, as circular would

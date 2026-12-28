@@ -45,6 +45,14 @@ type Result struct {
 	// MiddleFailures counts the payments that failed at a node in the
 	// middle of their route, neither our out-peer nor our in-peer
 	MiddleFailures int `json:"-"`
+	// HopsLeft: of the payments that failed at a node along their route, the
+	// fewest hops one still had to go to arrive, the failing node's own hop
+	// included (1: it failed at the in-peer); 0 when none did
+	HopsLeft int `json:"-"`
+	// OutOfAttempts: the rebalance failed because its attempts ran out,
+	// while another payment could still have found a way: its last one
+	// failed along the route, which the next search would have avoided
+	OutOfAttempts bool `json:"-"`
 }
 
 func NewResult(status string, amount uint64, src, dst string) *Result {

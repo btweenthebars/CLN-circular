@@ -83,6 +83,11 @@ type Result struct {
 	SplitsSucceeded int    `json:"splits_succeeded"`
 	// SplitsFailed leaves out the splits the run's stop ended
 	SplitsFailed int `json:"splits_failed"`
+	// CandidatesTried counts the candidates the run fired splits over, each
+	// once; SecondVisits the second visits it made, which give candidates the
+	// rest of their attempts (firstattempts): one per candidate and round
+	CandidatesTried int `json:"candidates_tried,omitempty"`
+	SecondVisits    int `json:"second_visits,omitempty"`
 	// Successes are keyed by the short channel id of the candidate channel:
 	// the one drained by circular-pull, or filled by circular-push
 	Successes map[string]*Success `json:"successes"`
@@ -197,6 +202,7 @@ func (r *AbstractRebalance) WaitForResult() (jrpc2.Result, error) {
 
 	for r.rounds = 1; ; r.rounds++ {
 		r.waitForRound(start, progress.C, deadline)
+		r.settlePool()
 		r.closeRound()
 		if !r.anotherRound(start, progress.C, deadline) {
 			break
@@ -233,6 +239,10 @@ func (r *AbstractRebalance) waitForRound(start time.Time, tick, deadline <-chan 
 			}
 			// update results data
 			r.AddSuccess(rebalanceResult)
+			if r.carried == nil {
+				r.carried = map[string]bool{}
+			}
+			r.carried[rebalanceResult.Candidate] = true // first in the second pass
 			r.Result.SplitsSucceeded++
 			r.Result.FeesPaidMsat += rebalanceResult.Fee
 			if rebalanceResult.PPM > r.roundMaxPaid {
@@ -291,6 +301,7 @@ func (r *AbstractRebalance) endRun(start time.Time) (jrpc2.Result, error) {
 	r.Result.DroppedNodes = r.droppedNodes()
 	r.Result.SoftAvoid = softReport(r.Node, r.softAvoid, r.softScores)
 	r.Result.FeeratioSkipped = len(r.feeratioSkipped)
+	r.Result.CandidatesTried, r.Result.SecondVisits = len(r.tried), r.secondVisits
 	if r.AmountRebalanced < r.amount && r.Result.Stopped == "" {
 		switch {
 		case r.held():
@@ -424,6 +435,9 @@ func (r *AbstractRebalance) splitName(result *rebalance.Result) string {
 //   - A failure counts against the candidate only if it happened on the
 //     candidate's own channel or along the route; not on the target channel,
 //     and not for a reason on neither, such as circular-stop or a timeout.
+//     A first visit that ran out of attempts waits for its second (toPool),
+//     and the two count as one split: recorded once the second settles it,
+//     or at the end of the round (settlePool).
 //   - A failure due to a policy just read again and found changed (RetryNow)
 //     gives the candidate another try, once per run, counted against nobody.
 //     A second one is judged like any other failure.
@@ -454,6 +468,8 @@ func (r *AbstractRebalance) judgeCandidate(result *rebalance.Result) {
 		} else {
 			r.Node.RecordCandidate(result.Candidate, true, result.AmountMsat, result.Fee)
 		}
+		// a second visit that succeeds: with its first, one split that did
+		delete(r.pendingFail, result.Candidate)
 		r.targetRechecked = false
 		r.refusedAlone = ""
 		r.targetSucceeded(result.Candidate)
@@ -478,13 +494,12 @@ func (r *AbstractRebalance) judgeCandidate(result *rebalance.Result) {
 	}
 	switch result.FailedAt {
 	case r.candidateSide, rebalance.SideRoute:
-		if r.probeOnly && r.probeCarried[result.Candidate] > 0 {
-			// its routes carried their part: finding no further one is not
-			// the candidate failing (the record would rank it last for the
-			// run that pays)
-			break
+		if r.toPool(result) {
+			break // recorded once its second visit settles it (settlePool)
 		}
-		r.Node.RecordCandidate(result.Candidate, false, 0, 0)
+		// a second visit's failure, with its first: one failed split
+		delete(r.pendingFail, result.Candidate)
+		r.recordFailure(result.Candidate)
 	case rebalance.SideNone:
 		// neither channel's fault
 	default: // the target channel
