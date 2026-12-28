@@ -530,3 +530,32 @@ func TestTwoPassesInAPush(t *testing.T) {
 	assert.Equal(t, uint64(1), p.record(2).Failures)
 	assert.Equal(t, 1, res.SecondVisits)
 }
+
+// A candidate sent to the back of the queue (often refused by the target,
+// see targetBusy) lets the others go first in the second pass too, where
+// they wait in the pool (review of 7fc0204).
+func TestTheBackOfTheQueueInTheSecondPass(t *testing.T) {
+	p := twoPass(t, 3, 100, 10, nil)
+	for c := 1; c <= 3; c++ {
+		p.launched[candidateId(p.cand(c))] = p.cand(c)
+	}
+	p.QueueLock.Lock()
+	p.Candidates = deque.New[*graph.Channel]()
+	p.QueueLock.Unlock()
+	p.pool = []*pooled{{id: candidateId(p.cand(2)), hopsLeft: 2}, {id: candidateId(p.cand(3)), hopsLeft: 3}}
+	p.requeue(candidateId(p.cand(1)), false)
+	var order []string
+	for p.Candidates.Len() > 0 {
+		order = append(order, p.Candidates.PopFront().ShortChannelId)
+	}
+	assert.Equal(t, []string{"2x1x1", "1x1x1"}, order, "the pool's best first, the rest still waiting")
+	assert.Len(t, p.pool, 1)
+
+	// at the front, or with others queued: as before
+	p.pool = []*pooled{{id: candidateId(p.cand(2)), hopsLeft: 2}}
+	p.requeue(candidateId(p.cand(1)), true)
+	assert.Equal(t, 1, p.Candidates.Len())
+	p.requeue(candidateId(p.cand(3)), false)
+	assert.Equal(t, 2, p.Candidates.Len())
+	assert.Len(t, p.pool, 1)
+}

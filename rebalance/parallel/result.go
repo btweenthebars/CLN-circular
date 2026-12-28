@@ -675,6 +675,13 @@ func (r *AbstractRebalance) requeue(id string, front bool) {
 		return
 	}
 	r.QueueLock.Lock()
+	empty := r.Candidates.Len() == 0
+	r.QueueLock.Unlock()
+	if !front && empty {
+		// in the second pass the others wait in the pool: one of them first
+		r.promotePool()
+	}
+	r.QueueLock.Lock()
 	if front {
 		r.Candidates.PushFront(candidate)
 	} else {
